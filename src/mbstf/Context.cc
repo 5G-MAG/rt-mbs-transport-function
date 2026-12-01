@@ -45,7 +45,10 @@
 #include "Open5GSYamlIter.hh"
 #include "openapi/model/DistSessionState.h"
 
+#include <fstream>
+
 #include "Context.hh"
+#include "Curl.hh"
 #include "ServerIdentification.hh"
 
 using reftools::mbstf::DistSessionState;
@@ -158,6 +161,15 @@ bool Context::parseConfig()
                     } else {
                         throw std::out_of_range("Bad configuration node at mbstf.totalMaxBitRateSoftLimit");
                     }
+                } else if (mbstf_key == "tlsCaFile") {
+                    Open5GSYamlIter ca_iter(mbstf_iter);
+                    if (ca_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.tlsCaFile");
+                    const std::string ca_file(ca_iter.value() ? ca_iter.value() : "");
+                    /* A file that cannot be read is refused at start, rather than showing as every HTTPS request failing its handshake. */
+                    if (!ca_file.empty() && !std::ifstream(ca_file).good()) {
+                        throw std::runtime_error(std::format("mbstf.tlsCaFile \"{}\" cannot be read", ca_file));
+                    }
+                    Curl::setCaFile(ca_file);
                 } else if (mbstf_key == "repairRetentionSeconds") {
                     Open5GSYamlIter retention_iter(mbstf_iter);
                     if (retention_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairRetentionSeconds");
