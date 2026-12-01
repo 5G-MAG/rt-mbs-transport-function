@@ -322,6 +322,8 @@ std::recursive_mutex PushObjectIngester::s_sharedMtx;
 struct MHD_Daemon *PushObjectIngester::s_sharedDaemon = nullptr;
 std::map<std::string, std::shared_ptr<PushObjectIngester::SharedLink> > PushObjectIngester::s_sharedIngesters;
 struct sockaddr_storage PushObjectIngester::s_sharedSockaddr = {};
+TlsPem PushObjectIngester::s_sharedTlsPem;
+bool PushObjectIngester::s_sharedTls = false;
 
 bool PushObjectIngester::sharedPortConfigured()
 {
@@ -386,21 +388,28 @@ std::string PushObjectIngester::joinSharedDaemon()
         if (!ctx || !ctx->pushIngest.address.has_value()) return std::string();
         memcpy(&s_sharedSockaddr, &ctx->pushIngest.address.value(), sizeof(s_sharedSockaddr));
 
-        s_sharedDaemon = MHD_start_daemon(
-                                    MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG,
-                                    0,
-                                    NULL, NULL,
-                                    handle_request, nullptr,
-                                    MHD_OPTION_NOTIFY_COMPLETED, request_completion_callback, nullptr,
-                                    MHD_OPTION_SOCK_ADDR, (union MHD_DaemonInfo *)&s_sharedSockaddr,
-                                    MHD_OPTION_END
-                                    );
+        /* TS 26.517 V19.3.0 clause 8.2.1.3: the endpoint of the MBSTF at Nmb8 "shall comply with the general provisions specified in
+           clause 8.2.1.1", which has TLS supported. With a tls block the server is HTTPS and nothing else; a certificate that cannot be
+           used leaves it off, and an ingest session then finds no server (its own daemon would need the same certificate). */
+        s_sharedTls = false;
+        if (ctx->pushIngest.tls) {
+            std::string error;
+            if (!loadTlsPem(*ctx->pushIngest.tls, s_sharedTlsPem, error)) {
+                ogs_error("The object push server is configured for TLS but %s", error.c_str());
+                return std::string();
+            }
+            s_sharedTls = true;
+        }
+        s_sharedDaemon = startMhdDaemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG, handle_request, nullptr,
+                                        reinterpret_cast<const struct sockaddr *>(&s_sharedSockaddr),
+                                        request_completion_callback, nullptr, s_sharedTls ? &s_sharedTlsPem : nullptr);
         if (!s_sharedDaemon) {
-            ogs_error("Could not bind the configured object push address; falling back to an "
-                      "ephemeral port for this ingest session");
+            ogs_error("Could not bind the configured object push address%s; falling back to an "
+                      "ephemeral port for this ingest session", s_sharedTls ? " with its TLS certificate" : "");
+            s_sharedTls = false;
             return std::string();
         }
-        ogs_info("Object push server listening on the configured address for all ingest sessions");
+        ogs_info("Object push server listening on the configured address for all ingest sessions (%s)", s_sharedTls ? "HTTPS" : "HTTP");
     }
 
     /* A fresh discriminator per ingester, which is what keeps sessions apart on one port. */
@@ -487,17 +496,23 @@ bool PushObjectIngester::start()
 
     {
         std::lock_guard<std::recursive_mutex> lock(m_mtx);
+        /* The same certificate as the shared daemon would use (clause 8.2.1.3 of TS 26.517 V19.3.0, as there): no certificate that works, no
+           daemon, and not a cleartext one in its place. */
+        m_tls = false;
+        bool tls_usable = true;
+        const auto ctx = App::self().context();
+        if (ctx && ctx->pushIngest.tls) {
+            std::string error;
+            tls_usable = loadTlsPem(*ctx->pushIngest.tls, m_tlsPem, error);
+            if (tls_usable) m_tls = true;
+            else ogs_error("The object push server is configured for TLS but %s", error.c_str());
+        }
         /* MHD_USE_ERROR_LOG: without it MHD_start_daemon() fails silently, returning NULL with no
            reason given, which left a refusal to start indistinguishable from any other. */
-        m_mhdDaemon = MHD_start_daemon(
-                                    MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG,
-                                    0,
-                                    NULL, NULL,
-                                    handle_request, this,
-                                    MHD_OPTION_NOTIFY_COMPLETED, request_completion_callback, this,
-                                    MHD_OPTION_SOCK_ADDR, (union MHD_DaemonInfo *)sockaddr,
-                                    MHD_OPTION_END
-                                    );
+        m_mhdDaemon = tls_usable ? startMhdDaemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG, handle_request, this,
+                                                  reinterpret_cast<const struct sockaddr *>(sockaddr),
+                                                  request_completion_callback, this, m_tls ? &m_tlsPem : nullptr)
+                                 : nullptr;
         m_condVar.notify_all();
         // emitObjectPushListeningEvent();
     }
@@ -650,7 +665,7 @@ const std::string &PushObjectIngester::getIngestServerPrefix()
                 const auto &advertise = App::self().context()->pushIngest.advertise;
                 if (advertise && !advertise->empty()) addr = *advertise;
                 const bool literal_v6 = (addr.find(':') != std::string::npos);
-                m_urlPrefix = std::string("http://") + (literal_v6 ? "[" : "") + addr +
+                m_urlPrefix = std::string(s_sharedTls ? "https://" : "http://") + (literal_v6 ? "[" : "") + addr +
                               (literal_v6 ? "]" : "") + ":" + std::to_string(port) + "/" +
                               shared_segment + "/";
             } else {
@@ -741,10 +756,17 @@ const std::string &PushObjectIngester::getIngestServerPrefix()
                 if (getnameinfo(reinterpret_cast<struct sockaddr*>(&m_sockaddr), addr_len, host, sizeof(host), nullptr, 0, NI_NUMERICHOST) == 0) {
                     m_IPAddress = host;
                 }
-                if (!m_domain.empty()) {
-                    m_urlPrefix = "http://" + m_domain + ":" + std::to_string(m_port) + "/";
+                /* Under TLS the clients check the name against the certificate, so the advertised name, when one is configured, is
+                   the host of the URL; without TLS the URL is what it always was. */
+                const auto &tls_advertise = App::self().context()->pushIngest.advertise;
+                const std::string scheme(m_tls ? "https://" : "http://");
+                if (m_tls && tls_advertise && !tls_advertise->empty()) {
+                    const bool literal_v6 = tls_advertise->find(':') != std::string::npos;
+                    m_urlPrefix = scheme + (literal_v6 ? "[" : "") + *tls_advertise + (literal_v6 ? "]" : "") + ":" + std::to_string(m_port) + "/";
+                } else if (!m_domain.empty()) {
+                    m_urlPrefix = scheme + m_domain + ":" + std::to_string(m_port) + "/";
                 } else if (!m_IPAddress.empty()) {
-                    m_urlPrefix = "http://" + m_IPAddress + ":" + std::to_string(m_port) + "/";
+                    m_urlPrefix = scheme + m_IPAddress + ":" + std::to_string(m_port) + "/";
                 } else {
                     ogs_error("getnameinfo error: %d", errno);
                 }

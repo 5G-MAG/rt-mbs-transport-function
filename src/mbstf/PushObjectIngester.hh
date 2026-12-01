@@ -23,6 +23,7 @@
 #include <microhttpd.h>
 
 #include "common.hh"
+#include "TlsDaemon.hh"
 #include "ObjectIngester.hh"
 #include "SubscriptionService.hh"
 
@@ -283,11 +284,15 @@ private:
     static struct MHD_Daemon *s_sharedDaemon;        //!< the one daemon, when in shared-port mode
     static std::map<std::string, std::shared_ptr<SharedLink> > s_sharedIngesters; //!< UUID -> link to its ingester
     static struct sockaddr_storage s_sharedSockaddr; //!< what the shared daemon is bound to
+    static TlsPem s_sharedTlsPem;                    //!< the certificate of the shared daemon, when it serves HTTPS
+    static bool s_sharedTls;                         //!< the shared daemon serves HTTPS
 
     std::string m_sharedPathSegment;  //!< this ingester's UUID segment, empty when not shared
     std::shared_ptr<SharedLink> m_sharedLink; //!< this ingester's entry in the shared daemon, null when not shared
 
     struct MHD_Daemon *m_mhdDaemon;
+    TlsPem m_tlsPem;                  //!< the certificate of this ingester's own daemon, when it serves HTTPS
+    bool m_tls = false;               //!< this ingester's own daemon serves HTTPS
     // Set when start() could not bring up a daemon, so getIngestServerPrefix() stops waiting for one.
     std::atomic<bool> m_startFailed{false};
     // Set by stop(), so getIngestServerPrefix() stops waiting for a daemon that will not come.

@@ -30,6 +30,7 @@
 
 #include "common.hh"
 #include "RepairRegistry.hh"
+#include "TlsDaemon.hh"
 
 struct MHD_Daemon;
 
@@ -44,16 +45,8 @@ MBSTF_NAMESPACE_START
  */
 class MbsAsServer {
 public:
-    /** The files of a TLS certificate: the server then speaks HTTPS and nothing else.
-     *
-     * TS 26.517 V19.3.0 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces". A server configured with these never falls
-     * back to cleartext: if a file cannot be read, is empty, or the key is not the certificate's, the server does not start.
-     */
-    struct TlsFiles {
-        std::string certificate;                       //!< PEM file: the certificate, followed by any intermediates
-        std::string privateKey;                        //!< PEM file: the private key of the certificate
-        std::optional<std::string> privateKeyPassword; //!< the password of the private key, if it is encrypted
-    };
+    /** The files of a TLS certificate: the server then speaks HTTPS and nothing else (see TlsFiles). */
+    using TlsFiles = ::com::fiveg_mag::ref_tools::mbstf::TlsFiles;
 
     /**
      * \param address        where to listen; a port of zero lets the system choose, which port() then tells.
@@ -86,8 +79,7 @@ private:
     void *m_context;  //!< what the request handler needs, owned here, freed after the daemon has stopped
     std::shared_ptr<RepairRegistry> m_registry;
     bool m_tlsEnabled;
-    std::string m_tlsCertificatePem;   //!< the text handed to the TLS library, kept for as long as the daemon runs
-    std::string m_tlsPrivateKeyPem;
+    TlsPem m_tlsPem;                   //!< the text handed to the TLS library, kept for as long as the daemon runs
     std::mutex m_housekeepingMutex;
     std::condition_variable m_housekeepingWake;
     bool m_housekeepingStop;
