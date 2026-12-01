@@ -78,6 +78,7 @@ public:
        registry they feed outlives them. */
     struct {
         std::optional<struct sockaddr_storage> address; /* mbstf.mbsAs, the first one configured: where the MBS AS listens */
+        std::optional<MbsAsServer::TlsFiles> tls;       /* its tls: block, when it has one: the MBS AS then serves HTTPS only */
     } mbsAs;
     /* How long an object is kept for repair after it was stored, and the most octets kept for one Distribution Session. Both are set by
        mbstf.repairRetentionSeconds and mbstf.repairMaxOctetsPerSession. The defaults are the operator's to change: the retention has to outlast the

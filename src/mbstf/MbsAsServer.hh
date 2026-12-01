@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -43,21 +44,36 @@ MBSTF_NAMESPACE_START
  */
 class MbsAsServer {
 public:
+    /** The files of a TLS certificate: the server then speaks HTTPS and nothing else.
+     *
+     * TS 26.517 V19.3.0 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces". A server configured with these never falls
+     * back to cleartext: if a file cannot be read, is empty, or the key is not the certificate's, the server does not start.
+     */
+    struct TlsFiles {
+        std::string certificate;                       //!< PEM file: the certificate, followed by any intermediates
+        std::string privateKey;                        //!< PEM file: the private key of the certificate
+        std::optional<std::string> privateKeyPassword; //!< the password of the private key, if it is encrypted
+    };
+
     /**
      * \param address        where to listen; a port of zero lets the system choose, which port() then tells.
      * \param registry       the objects to serve.
      * \param server_header  the value of the Server response header field (clause 8.2.3.3.5).
      * \param housekeeping   how often objects whose retention has run out are dropped from the registry. This only frees memory: a
      *                       request is never answered with an expired object, whenever the purge last ran.
+     * \param tls            serve HTTPS with this certificate; cleartext HTTP when not given.
      */
     MbsAsServer(const struct sockaddr_storage &address, const std::shared_ptr<RepairRegistry> &registry, const std::string &server_header,
-                std::chrono::seconds housekeeping = std::chrono::seconds(60));
+                std::chrono::seconds housekeeping = std::chrono::seconds(60), const std::optional<TlsFiles> &tls = std::nullopt);
     MbsAsServer(const MbsAsServer &) = delete;
     MbsAsServer &operator=(const MbsAsServer &) = delete;
     ~MbsAsServer();
 
     /** Whether the server is listening. */
     bool running() const { return m_daemon != nullptr; }
+
+    /** Whether the server was configured with a certificate, so that it serves HTTPS. */
+    bool tlsEnabled() const { return m_tlsEnabled; }
 
     /** The port the server listens on, or zero when it is not running. */
     uint16_t port() const;
@@ -69,6 +85,9 @@ private:
     struct MHD_Daemon *m_daemon;
     void *m_context;  //!< what the request handler needs, owned here, freed after the daemon has stopped
     std::shared_ptr<RepairRegistry> m_registry;
+    bool m_tlsEnabled;
+    std::string m_tlsCertificatePem;   //!< the text handed to the TLS library, kept for as long as the daemon runs
+    std::string m_tlsPrivateKeyPem;
     std::mutex m_housekeepingMutex;
     std::condition_variable m_housekeepingWake;
     bool m_housekeepingStop;
