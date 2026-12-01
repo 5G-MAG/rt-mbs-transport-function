@@ -7,6 +7,11 @@
 /* Starts the MBS AS server on a loopback port and asks it for objects over real HTTP with libcurl: whole objects, one range, several
  * ranges, the entity tag conditions, HEAD, another method, objects of another session, an unknown object and one whose retention
  * has run out (TS 26.517 V19.2.0 clauses 10.2.2.4 and 10.2.3).
+ *
+ * The TLS cases start the server with a certificate and a key and ask it over HTTPS, again with libcurl (TS 26.517 V19.3.0 clause 8.2.1.1:
+ * "TLS [24] shall be supported on these interfaces"): the same answers over TLS, a client that does not trust the certificate and one
+ * that expects another host name refused, cleartext HTTP to the TLS port refused, and a server that is given a certificate or key it cannot
+ * use not starting at all, never serving cleartext instead. The certificate and the keys exist for this test alone.
  */
 
 #include <arpa/inet.h>
@@ -19,7 +24,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <string>
@@ -32,6 +39,48 @@
 
 using namespace com::fiveg_mag::ref_tools::mbstf;
 using std::chrono::seconds;
+
+/* A self-signed ECDSA P-256 certificate for localhost and 127.0.0.1 valid for 100 years, its key, an unrelated key, and the self-signed
+ * certificate of that unrelated key, which a client can be told to trust instead. */
+static const char *const TEST_CERTIFICATE_PEM =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBmzCCAUGgAwIBAgIUTjzASTTMsKtMb0seL8Dv3i2aoVIwCgYIKoZIzj0EAwIw\n"
+    "FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIwMTExNTYzM1oYDzIxMjYxMTA3\n"
+    "MTE1NjMzWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO\n"
+    "PQMBBwNCAAT/faLxKfNOdtRVzZuZZVkKF+zQZdsZwE8Lt40Z34tRLYKwiEzmMpff\n"
+    "zdpxKTJrvAbSa2D+GcF2/Tyc1lGzNFrho28wbTAdBgNVHQ4EFgQU3xhGhFUR1kQu\n"
+    "dRMdBUiVn8H4CQUwHwYDVR0jBBgwFoAU3xhGhFUR1kQudRMdBUiVn8H4CQUwDwYD\n"
+    "VR0TAQH/BAUwAwEB/zAaBgNVHREEEzARgglsb2NhbGhvc3SHBH8AAAEwCgYIKoZI\n"
+    "zj0EAwIDSAAwRQIhAOXVZWsS8qxh4hNnZMdku9NRn/JEWBJVwKGFF1Di/e+YAiAf\n"
+    "zIvrAmHRlNEDEZPEBrbOfQLbBS7b9QyXrpL8hRK30g==\n"
+    "-----END CERTIFICATE-----\n";
+
+static const char *const TEST_KEY_PEM =
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgoxGcNlknf0ltsxwe\n"
+    "D7iauyu5HiwxE9Azm8VILBjDJ1ehRANCAAT/faLxKfNOdtRVzZuZZVkKF+zQZdsZ\n"
+    "wE8Lt40Z34tRLYKwiEzmMpffzdpxKTJrvAbSa2D+GcF2/Tyc1lGzNFrh\n"
+    "-----END PRIVATE KEY-----\n";
+
+static const char *const UNTRUSTED_CERTIFICATE_PEM =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBfzCCASWgAwIBAgIUaAW7j1KSlx+K4I2ZauIe+WpAP8EwCgYIKoZIzj0EAwIw\n"
+    "FDESMBAGA1UEAwwJdW50cnVzdGVkMCAXDTI2MTIwMTEyMDIyMloYDzIxMjYxMTA3\n"
+    "MTIwMjIyWjAUMRIwEAYDVQQDDAl1bnRydXN0ZWQwWTATBgcqhkjOPQIBBggqhkjO\n"
+    "PQMBBwNCAASuHnmdJrwFhCeKxLrkD9pzu14i2lRSiNv4YQwsegOVuUmJwgk9jKfx\n"
+    "Q5I+2aVQgt1zDKAa+CtInAPVpzsoOzt6o1MwUTAdBgNVHQ4EFgQU4U7yAaJ3uJWD\n"
+    "A8qHSvUQgJDwY8UwHwYDVR0jBBgwFoAU4U7yAaJ3uJWDA8qHSvUQgJDwY8UwDwYD\n"
+    "VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiBRmnZArgvegfasDiua9YSH\n"
+    "q5nGEgtQVTxDOnJx7v4AaQIhAOIh+JPOrWz1THWvRG8xX8UQ/rD2AwU0TYRoZj/6\n"
+    "Tgqo\n"
+    "-----END CERTIFICATE-----\n";
+
+static const char *const UNRELATED_KEY_PEM =
+    "-----BEGIN EC PRIVATE KEY-----\n"
+    "MHcCAQEEIEkjUjqTVK9BzjZp1vSFBd6MzpnCMtKEQvdnBMERCE5ToAoGCCqGSM49\n"
+    "AwEHoUQDQgAErh55nSa8BYQnisS65A/ac7teItpUUojb+GEMLHoDlblJicIJPYyn\n"
+    "8UOSPtmlUILdcwygGvgrSJwD1ac7KDs7eg==\n"
+    "-----END EC PRIVATE KEY-----\n";
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -98,6 +147,49 @@ static Answer askAt(const std::string &host, uint16_t port, const std::string &m
 static Answer ask(uint16_t port, const std::string &method, const std::string &path, const std::vector<std::string> &headers = {})
 {
     return askAt("127.0.0.1", port, method, path, headers);
+}
+
+/* Over HTTPS, trusting only the certificate in \p ca_file; \p resolve_name, when given, is a name that is sent to the loopback address, so
+ * that a name the certificate does not carry can be asked for. */
+static Answer askTls(const std::string &host, uint16_t port, const std::string &ca_file, const std::string &method, const std::string &path,
+                     const std::vector<std::string> &headers = {}, const std::string &resolve_name = std::string())
+{
+    Answer a;
+    CURL *curl = curl_easy_init();
+    const std::string url = "https://" + host + ":" + std::to_string(port) + path;
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_CAINFO, ca_file.c_str());
+    curl_easy_setopt(curl, CURLOPT_CAPATH, "/nonexistent");
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
+    if (method == "HEAD") curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, onBody);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &a.body);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, onHeader);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &a.headers);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+    struct curl_slist *resolve = nullptr;
+    if (!resolve_name.empty()) {
+        resolve = curl_slist_append(resolve, (resolve_name + ":" + std::to_string(port) + ":127.0.0.1").c_str());
+        curl_easy_setopt(curl, CURLOPT_RESOLVE, resolve);
+    }
+    struct curl_slist *list = nullptr;
+    for (const auto &h : headers) list = curl_slist_append(list, h.c_str());
+    if (list) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
+    const CURLcode rc = curl_easy_perform(curl);
+    a.failed = rc != CURLE_OK;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &a.status);
+    curl_slist_free_all(list);
+    curl_slist_free_all(resolve);
+    curl_easy_cleanup(curl);
+    return a;
+}
+
+static std::string writeFile(const std::string &dir, const std::string &name, const std::string &text)
+{
+    const std::string path = dir + "/" + name;
+    std::ofstream out(path, std::ios::binary);
+    out << text;
+    return path;
 }
 
 static RepairObjectStore::Object object(unsigned char fill_base, const std::string &etag)
@@ -299,6 +391,59 @@ int main(int argc, char *argv[])
         writer.join();
         check(failed == 0 && answered == kClients * kRequests, "320 requests for two sessions sent at once are all answered");
         check(wrong == 0, "and each answer carries the object and entity tag of the session that was asked for");
+    }
+
+    /* TLS (TS 26.517 V19.3.0 clause 8.2.1.1). */
+    {
+        char dir_template[] = "/tmp/mbsas-tls-XXXXXX";
+        const std::string dir(mkdtemp(dir_template));
+        const std::string cert = writeFile(dir, "cert.pem", TEST_CERTIFICATE_PEM);
+        const std::string key = writeFile(dir, "key.pem", TEST_KEY_PEM);
+        const std::string other_key = writeFile(dir, "other-key.pem", UNRELATED_KEY_PEM);
+        const std::string empty = writeFile(dir, "empty.pem", "");
+        const std::string untrusted = writeFile(dir, "untrusted.pem", UNTRUSTED_CERTIFICATE_PEM);
+
+        check(!server.tlsEnabled(), "a server not given a certificate reports that it is not a TLS server");
+
+        MbsAsServer tls_server(loopback(0), registry, server_header, seconds(60), MbsAsServer::TlsFiles{cert, key, std::nullopt});
+        check(tls_server.running() && tls_server.tlsEnabled() && tls_server.port() != 0, "a server given a certificate and a key listens, and reports TLS");
+        const uint16_t tls_port = tls_server.port();
+        if (tls_server.running()) {
+            auto a = askTls("localhost", tls_port, cert, "GET", "/s1/a/b.bin");
+            check(!a.failed && a.status == 200 && a.body.size() == 100 && static_cast<unsigned char>(a.body[7]) == 7, "a GET over HTTPS gives the whole object");
+            check(a.headers["server"] == server_header && a.headers["etag"] == "\"v1\"" && a.headers["accept-ranges"] == "bytes", "with the same header fields");
+            auto ip = askTls("127.0.0.1", tls_port, cert, "GET", "/s1/a/b.bin");
+            check(!ip.failed && ip.status == 200, "the certificate also names 127.0.0.1");
+            auto part = askTls("localhost", tls_port, cert, "GET", "/s1/a/b.bin", {"Range: bytes=10-19"});
+            check(part.status == 206 && part.body.size() == 10 && part.headers["content-range"] == "bytes 10-19/100", "a Range request over HTTPS gives that range");
+            auto head = askTls("localhost", tls_port, cert, "HEAD", "/s1/a/b.bin");
+            check(head.status == 200 && head.body.empty() && head.headers["content-length"] == "100", "a HEAD request over HTTPS gives the headers and the length");
+            check(askTls("localhost", tls_port, cert, "GET", "/s1/missing").status == 404, "a missing object over HTTPS is 404");
+
+            auto untrusting = askTls("localhost", tls_port, untrusted, "GET", "/s1/a/b.bin");
+            check(untrusting.failed && untrusting.status == 0, "a client that trusts another certificate and not this one is refused at the handshake");
+            auto other_name = askTls("other.invalid", tls_port, cert, "GET", "/s1/a/b.bin", {}, "other.invalid");
+            check(other_name.failed && other_name.status == 0, "a client expecting a name the certificate does not carry is refused at the handshake");
+            auto clear = ask(tls_port, "GET", "/s1/a/b.bin");
+            check(clear.status != 200 && clear.body.find("\x01") == std::string::npos && clear.body.size() != 100, "cleartext HTTP sent to the TLS port gets no object");
+            check(askTls("localhost", tls_port, cert, "GET", "/s1/a/b.bin").status == 200, "the server still serves after refused connections");
+        }
+
+        MbsAsServer missing_cert(loopback(0), registry, server_header, seconds(60), MbsAsServer::TlsFiles{dir + "/absent.pem", key, std::nullopt});
+        check(!missing_cert.running() && missing_cert.port() == 0, "a missing certificate file leaves the server off");
+        MbsAsServer missing_key(loopback(0), registry, server_header, seconds(60), MbsAsServer::TlsFiles{cert, dir + "/absent.pem", std::nullopt});
+        check(!missing_key.running(), "a missing key file leaves the server off");
+        MbsAsServer empty_cert(loopback(0), registry, server_header, seconds(60), MbsAsServer::TlsFiles{empty, key, std::nullopt});
+        check(!empty_cert.running(), "an empty certificate file leaves the server off");
+        MbsAsServer empty_key(loopback(0), registry, server_header, seconds(60), MbsAsServer::TlsFiles{cert, empty, std::nullopt});
+        check(!empty_key.running(), "an empty key file leaves the server off");
+        MbsAsServer mismatched(loopback(0), registry, server_header, seconds(60), MbsAsServer::TlsFiles{cert, other_key, std::nullopt});
+        check(!mismatched.running(), "a key that is not the certificate's leaves the server off");
+        MbsAsServer no_names(loopback(0), registry, server_header, seconds(60), MbsAsServer::TlsFiles{"", "", std::nullopt});
+        check(!no_names.running(), "a tls block with no files leaves the server off, not serving cleartext");
+
+        for (const auto &name : {"cert.pem", "key.pem", "other-key.pem", "empty.pem", "untrusted.pem"}) ::unlink((dir + "/" + name).c_str());
+        ::rmdir(dir.c_str());
     }
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);

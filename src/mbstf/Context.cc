@@ -278,15 +278,16 @@ void Context::startMbsAs()
     const std::string host_name = serverident::localHostName();
     if (host_name.empty()) ogs_warn("The host name of this machine cannot be read, the Server header of the MBS AS carries none");
     const std::string header = serverident::headerValue("MBSAS", host_name, std::format("{}/{}; microhttpd/{}", MBSTF_NAME, MBSTF_VERSION, MHD_get_version()));
-    auto server = std::make_unique<MbsAsServer>(mbsAs.address.value(), registry, header);
+    auto server = std::make_unique<MbsAsServer>(mbsAs.address.value(), registry, header, std::chrono::seconds(60), mbsAs.tls);
     if (!server->running()) {
-        ogs_error("The MBS AS is not running: the address configured at mbstf.mbsAs could not be used. Objects are not kept for repair.");
+        ogs_error("The MBS AS is not running: the address configured at mbstf.mbsAs could not be used%s. Objects are not kept for repair.",
+                  mbsAs.tls.has_value() ? ", or its TLS certificate and key could not (it is not started as cleartext HTTP)" : "");
         return;
     }
     m_mbsAsServer = std::move(server);
     repairRegistry = registry;
-    ogs_info("MBS AS listening on port %u; objects are kept %lld s, at most %zu octets per Distribution Session",
-             static_cast<unsigned>(m_mbsAsServer->port()), static_cast<long long>(repairRetention.count()), repairMaxOctetsPerSession);
+    ogs_info("MBS AS listening on port %u (%s); objects are kept %lld s, at most %zu octets per Distribution Session",
+             static_cast<unsigned>(m_mbsAsServer->port()), m_mbsAsServer->tlsEnabled() ? "HTTPS" : "HTTP", static_cast<long long>(repairRetention.count()), repairMaxOctetsPerSession);
 }
 
 void Context::addDistributionSession(const std::shared_ptr<DistributionSession> &session)
@@ -391,6 +392,9 @@ void Context::parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter)   {
      ogs_sockaddr_t *addr = NULL;
      ogs_sockopt_t option;
      bool is_option = false;
+     bool has_tls = false;
+     std::string tls_key_file, tls_pem_file;
+     std::optional<std::string> tls_key_password;
 
      while (iter.next()) {
          std::string sbi_key(iter.key());
@@ -437,12 +441,18 @@ void Context::parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter)   {
              is_option = true;
         } else if (sbi_key == "tls") {
             Open5GSYamlIter tls_iter(iter);
+            has_tls = true;
             while (tls_iter.next()) {
               std::string tls_key(tls_iter.key());
               if (tls_key == "key") {
-                   //key = tls_iter.value();
+                   /* the PEM file of the private key */
+                   if (tls_iter.value()) tls_key_file = tls_iter.value();
                } else if (tls_key == "pem") {
-                   //pem = tls_iter.value();
+                   /* the PEM file of the certificate, followed by any intermediates */
+                   if (tls_iter.value()) tls_pem_file = tls_iter.value();
+               } else if (tls_key == "password") {
+                   /* the password of the private key, if it is encrypted */
+                   if (tls_iter.value()) tls_key_password = std::string(tls_iter.value());
                } else
                    ogs_warn("unknown key `%s`", tls_key.c_str());
             }
@@ -458,6 +468,10 @@ void Context::parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter)   {
     for (i = 0; i < num; i++) {
         rv = ogs_addaddrinfo(&addr, family, hostname[i], port, 0);
         ogs_assert(rv == OGS_OK);
+    }
+
+    if (has_tls && pc_key != "mbsAs") {
+        ogs_warn("mbstf.%s: the tls block is not used by this server yet; it serves cleartext", pc_key.c_str());
     }
 
     if (pc_key == "packetIngest") {
@@ -492,6 +506,9 @@ void Context::parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter)   {
                 memcpy(&ss, &addr->sin, sizeof(addr->sin));
             }
             mbsAs.address = ss;
+            /* A tls block selects HTTPS. One that lacks a file is kept as it is, so that the MBS AS refuses to start and says which file
+               it could not read, rather than serving cleartext HTTP where TLS was asked for. */
+            if (has_tls) mbsAs.tls = MbsAsServer::TlsFiles{tls_pem_file, tls_key_file, tls_key_password};
         }
         if (num_of_advertise > 0) ogs_warn("mbstf.mbsAs does not take an advertise name; the address that clients repair from is the one the MBSF announces (mbsf.objectRepairParameters)");
         if (dev) ogs_warn("mbstf.mbsAs does not take a device; set its address");

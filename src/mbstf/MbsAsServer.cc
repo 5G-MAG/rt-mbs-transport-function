@@ -19,8 +19,10 @@
 
 #include <chrono>
 #include <cstdio>
+#include <fstream>
 #include <mutex>
 #include <random>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -78,6 +80,24 @@ MHD_Result queue(struct MHD_Connection *connection, const mbsas::Reply &reply, c
     return result;
 }
 
+/* The whole text of a PEM file, which has to exist and not be empty. */
+bool readPemFile(const std::string &path, const char *what, std::string &text)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        ogs_error("The MBS AS cannot read its TLS %s file \"%s\"", what, path.c_str());
+        return false;
+    }
+    std::ostringstream contents;
+    contents << in.rdbuf();
+    if (contents.str().empty()) {
+        ogs_error("The TLS %s file \"%s\" of the MBS AS is empty", what, path.c_str());
+        return false;
+    }
+    text = contents.str();
+    return true;
+}
+
 }  // namespace
 
 static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, const char *url, const char *method,
@@ -127,17 +147,43 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
 }
 
 MbsAsServer::MbsAsServer(const struct sockaddr_storage &address, const std::shared_ptr<RepairRegistry> &registry, const std::string &server_header,
-                         std::chrono::seconds housekeeping)
-    :m_daemon(nullptr), m_context(nullptr), m_registry(registry), m_housekeepingStop(false)
+                         std::chrono::seconds housekeeping, const std::optional<TlsFiles> &tls)
+    :m_daemon(nullptr), m_context(nullptr), m_registry(registry), m_tlsEnabled(tls.has_value()), m_housekeepingStop(false)
 {
+    if (tls) {
+        /* Never a cleartext fallback: a certificate that cannot be used leaves the server off. */
+        if (MHD_is_feature_supported(MHD_FEATURE_TLS) != MHD_YES) {
+            ogs_error("The MBS AS is configured for TLS, but libmicrohttpd was built without TLS support");
+            return;
+        }
+        if (!readPemFile(tls->certificate, "certificate", m_tlsCertificatePem) || !readPemFile(tls->privateKey, "private key", m_tlsPrivateKeyPem)) {
+            return;
+        }
+    }
     // The daemon's own copy of what the handler needs: a pointer that lives as long as the daemon does.
     auto *context = new std::pair<std::shared_ptr<RepairRegistry>, std::string>(registry, server_header);
     /* MHD_USE_ERROR_LOG: without it a refusal to start returns NULL with no reason given. */
-    m_daemon = MHD_start_daemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG, 0, NULL, NULL, handleRequest, context,
-                                MHD_OPTION_SOCK_ADDR, reinterpret_cast<const struct sockaddr *>(&address),
-                                MHD_OPTION_END);
+    if (!tls) {
+        m_daemon = MHD_start_daemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG, 0, NULL, NULL, handleRequest, context,
+                                    MHD_OPTION_SOCK_ADDR, reinterpret_cast<const struct sockaddr *>(&address),
+                                    MHD_OPTION_END);
+    } else if (tls->privateKeyPassword) {
+        m_daemon = MHD_start_daemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG | MHD_USE_TLS, 0, NULL, NULL, handleRequest, context,
+                                    MHD_OPTION_SOCK_ADDR, reinterpret_cast<const struct sockaddr *>(&address),
+                                    MHD_OPTION_HTTPS_MEM_KEY, m_tlsPrivateKeyPem.c_str(),
+                                    MHD_OPTION_HTTPS_MEM_CERT, m_tlsCertificatePem.c_str(),
+                                    MHD_OPTION_HTTPS_KEY_PASSWORD, tls->privateKeyPassword->c_str(),
+                                    MHD_OPTION_END);
+    } else {
+        m_daemon = MHD_start_daemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG | MHD_USE_TLS, 0, NULL, NULL, handleRequest, context,
+                                    MHD_OPTION_SOCK_ADDR, reinterpret_cast<const struct sockaddr *>(&address),
+                                    MHD_OPTION_HTTPS_MEM_KEY, m_tlsPrivateKeyPem.c_str(),
+                                    MHD_OPTION_HTTPS_MEM_CERT, m_tlsCertificatePem.c_str(),
+                                    MHD_OPTION_END);
+    }
     if (!m_daemon) {
-        ogs_error("The MBS AS could not listen on its configured address");
+        ogs_error(tls ? "The MBS AS could not start with TLS: its address is in use, or the TLS library refused the certificate or the key"
+                      : "The MBS AS could not listen on its configured address");
         delete context;
         return;
     }

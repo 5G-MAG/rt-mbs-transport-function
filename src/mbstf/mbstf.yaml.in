@@ -259,6 +259,14 @@ mbstf:
     #mbsAs:
     #  - addr: 127.0.0.68
     #    port: 8889
+    # TLS (TS 26.517 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces"). Add a tls block to the entry to serve HTTPS, and only
+    # HTTPS, on that port: "pem" is the file of the certificate (followed by any intermediates), "key" the file of its private key, and
+    # "password" the password of the key if it is encrypted. A block whose files cannot be used (missing, empty, or a key that is not the
+    # certificate's) leaves the MBS AS off with an error; it never falls back to cleartext. The clients are then told an https base URL:
+    # set mbsf.objectRepairParameters.objectRepairBaseLocator to "https://{name}:{port}", with a name that the certificate carries.
+    #    tls:
+    #      pem: /etc/open5gs/tls/mbsas.crt
+    #      key: /etc/open5gs/tls/mbsas.key
     # How long an object is kept for repair after it was sent, in seconds (default 3600; 0 keeps nothing), and the most octets kept for one
     # Distribution Session (default 536870912, 512 MiB; 0 keeps nothing). Both are for the operator to choose for the deployment: the retention has
     # to outlast the back-off time that the MBSF announces to the clients plus the repair itself, and a session that reaches the octet limit
