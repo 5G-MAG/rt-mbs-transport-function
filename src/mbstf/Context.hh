@@ -104,6 +104,7 @@ public:
     struct {
         std::optional<struct sockaddr_storage> address; /* the first one configured */
         std::optional<std::string> advertise;           /* the host to put in the ingest URL, if one is given */
+        std::optional<TlsFiles> tls;                    /* its tls: block, when it has one: the object push server then serves HTTPS only */
     } pushIngest;
     struct {
         std::optional<struct sockaddr_storage> address; /* the first one configured */

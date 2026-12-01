@@ -470,8 +470,9 @@ void Context::parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter)   {
         ogs_assert(rv == OGS_OK);
     }
 
-    if (has_tls && pc_key != "mbsAs") {
-        ogs_warn("mbstf.%s: the tls block is not used by this server yet; it serves cleartext", pc_key.c_str());
+    if (has_tls && pc_key != "mbsAs" && pc_key != "httpPushIngest") {
+        ogs_warn("mbstf.%s: a tls block is not used here (the SBI servers of Open5GS take their TLS settings from the sbi section of the "
+                 "Open5GS configuration, and a packet socket has none)", pc_key.c_str());
     }
 
     if (pc_key == "packetIngest") {
@@ -532,6 +533,8 @@ void Context::parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter)   {
             }
             pushIngest.address = ss;
             if (num_of_advertise > 0 && advertise[0]) pushIngest.advertise = std::string(advertise[0]);
+            /* As for mbstf.mbsAs: a block that lacks a file is kept, so that the server refuses to start rather than serve cleartext. */
+            if (has_tls) pushIngest.tls = TlsFiles{tls_pem_file, tls_key_file, tls_key_password};
         }
         if (dev) ogs_warn("mbstf.httpPushIngest does not take a device; set its address");
         if (addr) ogs_freeaddrinfo(addr);
