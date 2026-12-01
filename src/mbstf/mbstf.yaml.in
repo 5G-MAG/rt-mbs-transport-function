@@ -267,6 +267,11 @@ mbstf:
     #    tls:
     #      pem: /etc/open5gs/tls/mbsas.crt
     #      key: /etc/open5gs/tls/mbsas.key
+    # The certificates that the MBSTF trusts for the HTTPS servers it calls, among them the co-located MBS AF at MBS-11 when that is served over
+    # HTTPS (TS 26.517 V19.3.0 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces"): a PEM file, given to libcurl in place of its default
+    # bundle file for every HTTPS request the MBSTF makes, content origins included, so a file for a private authority has to hold the public ones
+    # that the origins need as well. Not set: libcurl's defaults. A file that cannot be read stops the MBSTF at start.
+    #tlsCaFile: /etc/open5gs/tls/ca.pem
     # How long an object is kept for repair after it was sent, in seconds (default 3600; 0 keeps nothing), and the most octets kept for one
     # Distribution Session (default 536870912, 512 MiB; 0 keeps nothing). Both are for the operator to choose for the deployment: the retention has
     # to outlast the back-off time that the MBSF announces to the clients plus the repair itself, and a session that reaches the octet limit
