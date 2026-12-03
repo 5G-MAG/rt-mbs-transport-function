@@ -532,18 +532,24 @@ void Context::parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter)   {
     if (pc_key == "httpPushIngest") {
         /* Not an SBI server. The object push server is a libmicrohttpd daemon that PushObjectIngester
            binds to this address itself, and a listening SBI server made here as well would hold the
-           address and port, so that bind could never succeed. The address is only kept. */
-        if (pushIngest.address.has_value()) {
-            ogs_warn("mbstf.httpPushIngest lists more than one address; the object push server uses the first "
+           address and port, so that bind could never succeed. The address is only kept. The tls block and
+           the advertise name belong to the entry whether or not it has an address: an entry without one
+           is served on the wildcard address, and a tls block never gives a cleartext server. The first
+           entry is the one that is used. */
+        if (pushIngest.entryRead) {
+            ogs_warn("mbstf.httpPushIngest lists more than one entry; the object push server uses the first "
                      "and ignores the rest");
-        } else if (addr) {
-            struct sockaddr_storage ss = {};
-            if (addr->ogs_sa_family == AF_INET6) {
-                memcpy(&ss, &addr->sin6, sizeof(addr->sin6));
-            } else {
-                memcpy(&ss, &addr->sin, sizeof(addr->sin));
+        } else {
+            pushIngest.entryRead = true;
+            if (addr) {
+                struct sockaddr_storage ss = {};
+                if (addr->ogs_sa_family == AF_INET6) {
+                    memcpy(&ss, &addr->sin6, sizeof(addr->sin6));
+                } else {
+                    memcpy(&ss, &addr->sin, sizeof(addr->sin));
+                }
+                pushIngest.address = ss;
             }
-            pushIngest.address = ss;
             if (num_of_advertise > 0 && advertise[0]) pushIngest.advertise = std::string(advertise[0]);
             /* As for mbstf.mbsAs: a block that lacks a file is kept, so that the server refuses to start rather than serve cleartext. */
             if (has_tls) pushIngest.tls = TlsFiles{tls_pem_file, tls_key_file, tls_key_password};

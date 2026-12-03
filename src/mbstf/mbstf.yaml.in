@@ -251,7 +251,9 @@ mbstf:
     # wildcard address such as 0.0.0.0 or ::, is bound as written, and a name is the address it resolves to when the
     # MBSTF starts. An address that this host does not have stops the push server of the ingest session with an error;
     # it is not replaced by the wildcard address. With no entry, or an entry without an address, a session listens on
-    # 0.0.0.0.
+    # 0.0.0.0. A tls block (pem, key and password, as for mbsAs below) makes the push server HTTPS and nothing else, and an
+    # advertise name is used, whether or not the entry has an address; a certificate that cannot be used leaves the push
+    # server of the session off.
     httpPushIngest:
       - addr: 127.0.0.61
         port: 0 # ephemeral
