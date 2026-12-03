@@ -25,7 +25,6 @@
  * about the shape of the path and not about any particular identifier.
  */
 
-#include <format>
 
 #include "PushObjectIngester.hh"
 

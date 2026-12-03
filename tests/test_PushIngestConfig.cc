@@ -11,7 +11,6 @@
  * that is used. The yaml of the cases is read by open5gs as the MBSTF's own configuration is, and each entry is given to parseConfiguration()
  * as parseConfig() gives it. The certificate paths are not read here. */
 
-#include <format>
 
 #include <arpa/inet.h>
 #include <unistd.h>
