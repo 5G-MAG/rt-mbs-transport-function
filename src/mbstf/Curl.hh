@@ -77,6 +77,7 @@ private:
     std::string m_permanentRedirectUrl;
     unsigned long m_cacheControlMaxAge;
     unsigned long m_age;
+    char m_errorBuffer[CURL_ERROR_SIZE]; // the detail that libcurl writes for a failed request, given to it again at each request
 };
 
 MBSTF_NAMESPACE_STOP
