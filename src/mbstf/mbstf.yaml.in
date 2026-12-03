@@ -247,7 +247,11 @@ mbstf:
     # a non-zero port, one listener on that address and port serves every ingest session, each under its own
     # path segment, so a firewall or port mapping can be fixed in advance. Only the first entry is used in
     # that case. If it has an "advertise" name or address, that is the host given to Application Providers in
-    # the ingest URL.
+    # the ingest URL. Every listener is bound to the address of the entry and to no other: an IPv6 address, or a
+    # wildcard address such as 0.0.0.0 or ::, is bound as written, and a name is the address it resolves to when the
+    # MBSTF starts. An address that this host does not have stops the push server of the ingest session with an error;
+    # it is not replaced by the wildcard address. With no entry, or an entry without an address, a session listens on
+    # 0.0.0.0.
     httpPushIngest:
       - addr: 127.0.0.61
         port: 0 # ephemeral

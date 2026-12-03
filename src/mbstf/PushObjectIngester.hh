@@ -17,6 +17,7 @@
 #include <map>
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -221,6 +222,32 @@ public:
      * \return the link of the ingester registered under the leading segment, or null if none is.
      */
     static std::shared_ptr<SharedLink> routeSharedRequest(const char *url, std::string &object_path);
+
+    /** The address that the daemon of one ingest session binds, when the session has a daemon of its own.
+     *
+     * That is the address of mbstf.httpPushIngest when one is configured, whatever its family and also when it is a wildcard address, and the
+     * IPv4 wildcard address when none is. The port is always 0, so that the daemon takes a free one: a fixed port belongs to the shared daemon
+     * (see sharedPortConfigured()), and an ingest session that falls back to a daemon of its own after the shared one could not bind has to
+     * take another. An address that this host does not have is not replaced by another: the daemon fails to start, see start().
+     *
+     * Static so that the decision can be exercised without an App, an ObjectStore and an ObjectController.
+     * \param configured  mbstf.httpPushIngest's address, if there is one.
+     */
+    static struct sockaddr_storage ownDaemonAddress(const std::optional<struct sockaddr_storage> &configured);
+
+    /** The host of the ingest URL of a session that has a daemon of its own, bracketed when it is an IPv6 literal; empty when there is none.
+     *
+     * With TLS and an advertised name, that name. Otherwise, a daemon bound to one address is named by that address, and one bound to a
+     * wildcard address by the name that a reverse lookup gives for the address that was substituted for it (the address that the default route
+     * leaves by), or that address itself when the lookup gives none.
+     * \param tls               the daemon serves HTTPS.
+     * \param advertise         mbstf.httpPushIngest's "advertise", if there is one.
+     * \param bound_to_wildcard the daemon listens on a wildcard address.
+     * \param domain            the reverse lookup of the address ("" when it gave none).
+     * \param ip_address        the address as text.
+     */
+    static std::string ownDaemonUrlHost(bool tls, const std::optional<std::string> &advertise, bool bound_to_wildcard,
+                                        const std::string &domain, const std::string &ip_address);
 
     PushObjectIngester(const std::shared_ptr<ObjectStore> &object_store, ObjectController &controller)
         :ObjectIngester(object_store, controller)
