@@ -60,6 +60,7 @@ Curl::Curl()
     ,m_permanentRedirectUrl()
     ,m_cacheControlMaxAge(0)
     ,m_age(0)
+    ,m_errorBuffer()
 {
     // Ensure curl_global_init is called only once
     static std::once_flag init_flag;
@@ -72,6 +73,15 @@ Curl::Curl()
 }
 
 namespace {
+/* What libcurl says of a failed request: the text of the result code and, when libcurl wrote one, the detail that it gives for it, which is what tells
+   a certificate that an authority did not sign from one that carries another name, or one that has expired, for the result code of all three is the same. */
+std::string failureText(CURLcode res, const char *detail)
+{
+    std::string text(curl_easy_strerror(res));
+    if (detail && *detail && text != detail) text += std::format(" ({})", detail);
+    return text;
+}
+
 std::mutex &caFileMutex() { static std::mutex mutex; return mutex; }
 std::string &caFileRef() { static std::string path; return path; }
 }  // namespace
@@ -103,6 +113,8 @@ long Curl::__get(const std::string& url, std::chrono::milliseconds timeout, cons
 
     if (m_curl) {
         curl_easy_setopt(m_curl, CURLOPT_URL, url.c_str());
+        m_errorBuffer[0] = '\0';
+        curl_easy_setopt(m_curl, CURLOPT_ERRORBUFFER, m_errorBuffer);
         {
             // The handle is reused, so an emptied setting has to be set back to libcurl's default, which a null does.
             const std::string ca_file = caFile();
@@ -195,7 +207,7 @@ long Curl::__get(const std::string& url, std::chrono::milliseconds timeout, cons
         } else if (res == CURLE_OPERATION_TIMEDOUT) {
             return -1; // Indicate timeout
         } else {
-            //std::cerr << "curl_easy_perform() failed: " << curl_easy_strerror(res) << std::endl;
+            ogs_error("curl_easy_perform() [GET %s] failed: %s", url.c_str(), failureText(res, m_errorBuffer).c_str());
             return -2; // Indicate other error
         }
     }

@@ -7,7 +7,10 @@
 /* Covers Curl::setCaFile(): every HTTP request that the MBSTF makes goes through Curl, and the certificates that an HTTPS server is verified
  * against are the ones that the setting names (TS 26.517 V19.3.0 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces"; the MBS AF at
  * MBS-11 is one such server). A TLS daemon (TlsDaemon.hh) with a certificate generated for this test alone stands in for the server. The same
- * Curl object is used for every request, since the MBSTF reuses its handles: a setting that is changed or cleared has to take effect on the next one. */
+ * Curl object is used for every request, since the MBSTF reuses its handles: a setting that is changed or cleared has to take effect on the next one.
+ *
+ * A request that fails says why in the log: the text of libcurl's result and the detail that it writes for it, which for a certificate that an
+ * authority did not sign names the certificate failure, where the result code alone is the same for every certificate that is refused. */
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -18,8 +21,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <string>
 
+#include "ogs-core.h"
+
+#include "common.hh"
 #include "Curl.hh"
 #include "TlsDaemon.hh"
 
@@ -100,6 +107,30 @@ static struct MHD_Daemon *startOnFreePort(unsigned short first, const TlsPem *tl
     return nullptr;
 }
 
+/* Everything that \p fn writes to standard output and standard error, which is where the log of a test process goes. */
+static std::string capturedLog(const std::function<void()> &fn)
+{
+    std::fflush(stdout);
+    std::fflush(stderr);
+    char name[] = "/tmp/mbstf-curllog-XXXXXX";
+    const int fd = mkstemp(name);
+    const int saved_out = dup(1), saved_err = dup(2);
+    dup2(fd, 1);
+    dup2(fd, 2);
+    fn();
+    std::fflush(stdout);
+    std::fflush(stderr);
+    dup2(saved_out, 1);
+    dup2(saved_err, 2);
+    close(saved_out);
+    close(saved_err);
+    close(fd);
+    std::ifstream in(name, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ::unlink(name);
+    return text;
+}
+
 static bool answered(Curl &curl, const std::string &url)
 {
     const long n = curl.get(url, std::chrono::seconds(5));
@@ -108,6 +139,8 @@ static bool answered(Curl &curl, const std::string &url)
 
 int main()
 {
+    ogs_core_initialize(); // the log that Curl writes to, under the domain that App::App() makes
+    initialise_logging();
     char dir_template[] = "/tmp/mbstf-curltls-XXXXXX";
     const std::string dir(mkdtemp(dir_template));
     const std::string cert = writeFile(dir, "cert.pem", TEST_CERTIFICATE_PEM);
@@ -140,6 +173,23 @@ int main()
     check(answered(curl, http), "a cleartext HTTP request is answered as before, whatever the setting");
     Curl::setCaFile("");
     check(!answered(curl, https), "clearing the setting puts libcurl's default back on the reused handle, which refuses the server again");
+
+    /* What the log says of a refused certificate. */
+    Curl::setCaFile(untrusted);
+    const std::string refused = capturedLog([&]() { curl.get(https, std::chrono::seconds(5)); });
+    check(refused.find("curl_easy_perform() [GET " + https + "] failed:") != std::string::npos,
+          "a request that fails is logged with its URL and libcurl's text");
+    check(refused.find("SSL certificate") != std::string::npos,
+          "and the log names the certificate failure that libcurl found, with another certificate in the trust file");
+    check(refused.find("An error occurred") == std::string::npos, "the log line is the libcurl one");
+    Curl::setCaFile(cert);
+    bool answered_with_log_captured = false;
+    const std::string accepted = capturedLog([&]() { answered_with_log_captured = answered(curl, https); });
+    check(answered_with_log_captured, "the right certificate is answered, with the log captured");
+    check(accepted.find("failed") == std::string::npos && accepted.find("ERROR") == std::string::npos, "and a request that succeeds writes no error to the log");
+    Curl::setCaFile("");
+    const std::string untrusted_default = capturedLog([&]() { curl.get(https, std::chrono::seconds(5)); });
+    check(untrusted_default.find("SSL certificate") != std::string::npos, "the default trust, which does not hold the certificate, gives the same certificate failure in the log");
 
     if (tls_daemon) MHD_stop_daemon(tls_daemon);
     if (plain_daemon) MHD_stop_daemon(plain_daemon);
