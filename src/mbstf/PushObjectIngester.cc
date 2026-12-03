@@ -339,6 +339,38 @@ bool PushObjectIngester::sharedPortConfigured()
     return sockaddrPort(&address.value()) != 0;
 }
 
+struct sockaddr_storage PushObjectIngester::ownDaemonAddress(const std::optional<struct sockaddr_storage> &configured)
+{
+    struct sockaddr_storage address = {};
+    if (configured) {
+        address = *configured;
+        if (address.ss_family == AF_INET) {
+            reinterpret_cast<struct sockaddr_in *>(&address)->sin_port = htons(0);
+        } else if (address.ss_family == AF_INET6) {
+            reinterpret_cast<struct sockaddr_in6 *>(&address)->sin6_port = htons(0);
+        }
+        return address;
+    }
+    address.ss_family = AF_INET;
+    reinterpret_cast<struct sockaddr_in *>(&address)->sin_addr.s_addr = htonl(INADDR_ANY);
+    reinterpret_cast<struct sockaddr_in *>(&address)->sin_port = htons(0);
+    return address;
+}
+
+std::string PushObjectIngester::ownDaemonUrlHost(bool tls, const std::optional<std::string> &advertise, bool bound_to_wildcard,
+                                                 const std::string &domain, const std::string &ip_address)
+{
+    const auto bracketed = [](const std::string &host) { return host.find(':') != std::string::npos ? "[" + host + "]" : host; };
+    /* Under TLS the clients check the name against the certificate, so the advertised name, when one is configured, is the host of the URL;
+       without TLS the URL is what it always was. */
+    if (tls && advertise && !advertise->empty()) return bracketed(*advertise);
+    /* A daemon bound to one address is reached at that address. The name that a reverse lookup of it gives need not lead back to it: every
+       address of 127.0.0.0/8 is "localhost" on some hosts, which is 127.0.0.1. */
+    if (!bound_to_wildcard && !ip_address.empty()) return bracketed(ip_address);
+    if (!domain.empty()) return domain;
+    return ip_address;
+}
+
 uint16_t PushObjectIngester::sockaddrPort(const void *addr)
 {
     const struct sockaddr_storage *ss = reinterpret_cast<const struct sockaddr_storage*>(addr);
@@ -405,7 +437,7 @@ std::string PushObjectIngester::joinSharedDaemon()
                                         request_completion_callback, nullptr, s_sharedTls ? &s_sharedTlsPem : nullptr);
         if (!s_sharedDaemon) {
             ogs_error("Could not bind the configured object push address%s; falling back to an "
-                      "ephemeral port for this ingest session", s_sharedTls ? " with its TLS certificate" : "");
+                      "ephemeral port of the same address for this ingest session", s_sharedTls ? " with its TLS certificate" : "");
             s_sharedTls = false;
             return std::string();
         }
@@ -489,10 +521,8 @@ bool PushObjectIngester::start()
     }
 
     ogs_info("PushObjectIngester[%p]::start(): Starting MHD", this);
-    m_sockaddr.ss_family = AF_INET;
-    struct sockaddr_in *sockaddr = reinterpret_cast<struct sockaddr_in *>(&m_sockaddr);
-    sockaddr->sin_addr.s_addr = INADDR_ANY; // TODO: get this from a configuration file variable (default: INADDR_ANY)
-    sockaddr->sin_port = htons(0);
+    const auto ctx = App::self().context();
+    m_sockaddr = ownDaemonAddress(ctx ? ctx->pushIngest.address : std::nullopt);
 
     {
         std::lock_guard<std::recursive_mutex> lock(m_mtx);
@@ -500,7 +530,6 @@ bool PushObjectIngester::start()
            daemon, and not a cleartext one in its place. */
         m_tls = false;
         bool tls_usable = true;
-        const auto ctx = App::self().context();
         if (ctx && ctx->pushIngest.tls) {
             std::string error;
             tls_usable = loadTlsPem(*ctx->pushIngest.tls, m_tlsPem, error);
@@ -510,9 +539,17 @@ bool PushObjectIngester::start()
         /* MHD_USE_ERROR_LOG: without it MHD_start_daemon() fails silently, returning NULL with no
            reason given, which left a refusal to start indistinguishable from any other. */
         m_mhdDaemon = tls_usable ? startMhdDaemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG, handle_request, this,
-                                                  reinterpret_cast<const struct sockaddr *>(sockaddr),
+                                                  reinterpret_cast<const struct sockaddr *>(&m_sockaddr),
                                                   request_completion_callback, this, m_tls ? &m_tlsPem : nullptr)
                                  : nullptr;
+        if (!m_mhdDaemon && tls_usable && ctx && ctx->pushIngest.address) {
+            /* The configured address is the only one that is tried: not the wildcard address in its place, which would put the push server on
+               every interface of the host. */
+            char host[NI_MAXHOST] = "?";
+            getnameinfo(reinterpret_cast<const struct sockaddr *>(&m_sockaddr), sizeof(m_sockaddr), host, sizeof(host), nullptr, 0, NI_NUMERICHOST);
+            ogs_error("Could not bind the configured object push address %s (mbstf.httpPushIngest) for this ingest session; no other address is "
+                      "used in its place", host);
+        }
         m_condVar.notify_all();
         // emitObjectPushListeningEvent();
     }
@@ -694,6 +731,7 @@ const std::string &PushObjectIngester::getIngestServerPrefix()
             int sock_fd = daemon_info->listen_fd;
             socklen_t addr_len = sizeof(m_sockaddr);
             if (getsockname(sock_fd, reinterpret_cast<struct sockaddr*>(&m_sockaddr), &addr_len) == 0) {
+                bool wildcard_bound = false; // the daemon listens on every address, so the URL has to name one that reaches it
                 switch(m_sockaddr.ss_family ) {
                 case AF_INET:
                     {
@@ -701,6 +739,7 @@ const std::string &PushObjectIngester::getIngestServerPrefix()
                         m_port = ntohs(sin->sin_port);
                         // If bind address is ANY, use the default route local address
                         if (sin->sin_addr.s_addr == INADDR_ANY) {
+                            wildcard_bound = true;
                             int def_route_sock = socket(AF_INET, SOCK_DGRAM|SOCK_CLOEXEC, 0);
                             static const struct sockaddr_in known_public_ipv4 = {
                                 .sin_family=AF_INET,
@@ -724,6 +763,7 @@ const std::string &PushObjectIngester::getIngestServerPrefix()
                         m_port = ntohs(sin6->sin6_port);
                         // If bind address is ANY, use the default route local address
                         if (IN6_IS_ADDR_UNSPECIFIED(&sin6->sin6_addr)) {
+                            wildcard_bound = true;
                             int def_route_sock = socket(AF_INET6, SOCK_DGRAM|SOCK_CLOEXEC, 0);
                             static const struct sockaddr_in6 known_public_ipv6 = {
                                 .sin6_family=AF_INET6,
@@ -760,13 +800,9 @@ const std::string &PushObjectIngester::getIngestServerPrefix()
                    the host of the URL; without TLS the URL is what it always was. */
                 const auto &tls_advertise = App::self().context()->pushIngest.advertise;
                 const std::string scheme(m_tls ? "https://" : "http://");
-                if (m_tls && tls_advertise && !tls_advertise->empty()) {
-                    const bool literal_v6 = tls_advertise->find(':') != std::string::npos;
-                    m_urlPrefix = scheme + (literal_v6 ? "[" : "") + *tls_advertise + (literal_v6 ? "]" : "") + ":" + std::to_string(m_port) + "/";
-                } else if (!m_domain.empty()) {
-                    m_urlPrefix = scheme + m_domain + ":" + std::to_string(m_port) + "/";
-                } else if (!m_IPAddress.empty()) {
-                    m_urlPrefix = scheme + m_IPAddress + ":" + std::to_string(m_port) + "/";
+                const std::string url_host = ownDaemonUrlHost(m_tls, tls_advertise, wildcard_bound, m_domain, m_IPAddress);
+                if (!url_host.empty()) {
+                    m_urlPrefix = scheme + url_host + ":" + std::to_string(m_port) + "/";
                 } else {
                     ogs_error("getnameinfo error: %d", errno);
                 }
