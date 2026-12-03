@@ -41,7 +41,10 @@ class Open5GSSBIServer;
 class Open5GSSockAddr;
 class Open5GSYamlIter;
 
+struct ContextTestAccess;
+
 class Context {
+    friend struct ContextTestAccess; /* lets tests/test_PushIngestConfig.cc read one configuration entry, in place of a whole configuration */
 public:
     Context();
     Context(Context &&other) = delete;
@@ -102,6 +105,7 @@ public:
     /* The address and port of mbstf.httpPushIngest, as configured. libmicrohttpd opens the socket
        itself, in PushObjectIngester, so no SBI server is made for it and the address is only kept. */
     struct {
+        bool entryRead = false;                         /* an entry has been read: the first one is the one that is used */
         std::optional<struct sockaddr_storage> address; /* the first one configured */
         std::optional<std::string> advertise;           /* the host to put in the ingest URL, if one is given */
         std::optional<TlsFiles> tls;                    /* its tls: block, when it has one: the object push server then serves HTTPS only */
