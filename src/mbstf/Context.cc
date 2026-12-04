@@ -165,9 +165,10 @@ bool Context::parseConfig()
                     Open5GSYamlIter ca_iter(mbstf_iter);
                     if (ca_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.tlsCaFile");
                     const std::string ca_file(ca_iter.value() ? ca_iter.value() : "");
-                    /* A file that cannot be read is refused at start, rather than showing as every HTTPS request failing its handshake. */
-                    if (!ca_file.empty() && !std::ifstream(ca_file).good()) {
-                        throw std::runtime_error(std::format("mbstf.tlsCaFile \"{}\" cannot be read", ca_file));
+                    /* A file that cannot hold a certificate is refused at start, rather than showing as every HTTPS request failing its handshake. */
+                    if (!ca_file.empty()) {
+                        const std::string problem = caFileProblem(ca_file);
+                        if (!problem.empty()) throw std::runtime_error(std::format("mbstf.tlsCaFile \"{}\" {}", ca_file, problem));
                     }
                     Curl::setCaFile(ca_file);
                 } else if (mbstf_key == "repairRetentionSeconds") {
@@ -279,7 +280,23 @@ bool Context::parseConfig()
     //    return false;
     //}
 
+    checkTlsSettings();
+
     return true;
+}
+
+void Context::checkTlsSettings() const
+{
+    /* TS 26.517 V19.3.0 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces"; the clause says nothing of how a server behaves when its TLS settings cannot be
+       used. That the MBSTF does not start is this implementation's choice, the same as for mbstf.tlsCaFile and as the MBSF makes for the
+       co-located MBS AF. */
+    auto check = [](const char *section, const TlsFiles &files) {
+        std::string error, warning;
+        if (!checkTlsFiles(files, error, warning)) throw std::runtime_error(std::format("{} tls: {}", section, error));
+        if (!warning.empty()) ogs_warn("%s tls: %s", section, warning.c_str());
+    };
+    if (mbsAs.tls) check("mbstf.mbsAs", *mbsAs.tls);
+    if (pushIngest.tls) check("mbstf.httpPushIngest", *pushIngest.tls);
 }
 
 void Context::startMbsAs()

@@ -91,6 +91,10 @@ public:
     std::shared_ptr<RepairRegistry> repairRegistry;   /* null unless the MBS AS is configured and running */
     /** Start the MBS AS if mbstf.mbsAs is configured. A failure to listen is reported and leaves the MBS AS off; nothing else depends on it. */
     void startMbsAs();
+    /** Check the files of every tls block that a server of the MBSTF is going to use (mbstf.mbsAs, mbstf.httpPushIngest), throwing std::runtime_error
+     * for the first that cannot be used. The MBSTF is then refused at start, whatever the server it was for: the object push server would otherwise be
+     * found to be unusable by the first Ingest Session that asks for it. A password for a key that is not encrypted is warned about and not refused. */
+    void checkTlsSettings() const;
 
     enum ServerType {
         SERVER_DISTRIBUTION_SESSION,

@@ -8,11 +8,15 @@
  * certificate (TS 26.517 V19.3.0 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces"). Real HTTP and HTTPS requests are made with
  * libcurl: a client that trusts the certificate is answered, one that trusts another certificate is refused at the handshake, cleartext HTTP to
  * the TLS port is not answered, a key that is not the certificate's gives no daemon, and the request-completed callback that the push
- * server relies on is called with and without TLS. The certificate, the keys and a second, unrelated certificate exist for this test alone. */
+ * server relies on is called with and without TLS. checkTlsFiles() and caFileProblem(), which decide at start whether the TLS settings of a server can be
+ * used, are covered over the same files: usable, missing, empty, a directory, not PEM, a key that is not the certificate's, an encrypted key with, without and
+ * with the wrong password, and a password for a key that is not encrypted. The certificate, the keys and a second, unrelated certificate exist for this test
+ * alone. */
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <curl/curl.h>
@@ -67,6 +71,18 @@ static const char *const UNRELATED_KEY_PEM =
     "AwEHoUQDQgAErh55nSa8BYQnisS65A/ac7teItpUUojb+GEMLHoDlblJicIJPYyn\n"
     "8UOSPtmlUILdcwygGvgrSJwD1ac7KDs7eg==\n"
     "-----END EC PRIVATE KEY-----\n";
+
+/* The key of TEST_KEY_PEM, encrypted with the password ENCRYPTED_KEY_PASSWORD. */
+static const char *const ENCRYPTED_KEY_PEM =
+    "-----BEGIN ENCRYPTED PRIVATE KEY-----\n"
+    "MIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBBUG1mKhEbcFWirpM9f\n"
+    "8aIrAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQJUwDzpjBzGtNPlv9\n"
+    "oSdb/QSBkO1p4aIioFBoBfMnM+gH8/wH50hussiW4RBsx4FOURgX5q56VCozrQSZ\n"
+    "5ejdULglSnGdk5pXrfei2vKtai/+MXB2lV1pBrIXM/XS8ZPu+aNNzDHlIcubBVvL\n"
+    "rL/eeHirhDFFZO3q+hug0GRzP/zJxlLFG6p1QsKJ7O8fWb5YyeInRMC35g7KRc4p\n"
+    "VaFWnkrGUQ==\n"
+    "-----END ENCRYPTED PRIVATE KEY-----\n";
+static const char *const ENCRYPTED_KEY_PASSWORD = "unit-test-password";
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -223,6 +239,68 @@ int main()
             MHD_stop_daemon(daemon);
             check(g_completed >= 1, "the request-completed callback is called without TLS too");
         }
+    }
+
+    /* checkTlsFiles(): can a server start with these files? */
+    {
+        const std::string garbage = writeFile(dir, "garbage.pem", "this is not a PEM file\n");
+        const std::string enc_key = writeFile(dir, "enc-key.pem", ENCRYPTED_KEY_PEM);
+        const std::string subdir = dir + "/a-directory";
+        ::mkdir(subdir.c_str(), 0700);
+        std::string err, warn;
+        auto refusedWith = [&](const TlsFiles &files, const std::string &word) {
+            err.clear();
+            return !checkTlsFiles(files, err, warn) && err.find(word) != std::string::npos;
+        };
+        check(checkTlsFiles(TlsFiles{cert, key, std::nullopt}, err, warn) && warn.empty(), "usable files, no password: accepted, no warning");
+        check(refusedWith(TlsFiles{dir + "/absent.pem", key, std::nullopt}, "absent.pem"), "a missing certificate file is refused and named");
+        check(refusedWith(TlsFiles{cert, dir + "/absent.pem", std::nullopt}, "absent.pem"), "a missing key file is refused and named");
+        check(refusedWith(TlsFiles{empty, key, std::nullopt}, "is empty"), "an empty certificate file is refused");
+        check(refusedWith(TlsFiles{cert, empty, std::nullopt}, "is empty"), "an empty key file is refused");
+        check(refusedWith(TlsFiles{subdir, key, std::nullopt}, "is a directory"), "a certificate file that is a directory is refused as such");
+        check(refusedWith(TlsFiles{cert, subdir, std::nullopt}, "is a directory"), "a key file that is a directory is refused as such");
+        check(refusedWith(TlsFiles{garbage, key, std::nullopt}, "the TLS library refused"), "a certificate file that is not PEM is refused by the TLS library");
+        check(refusedWith(TlsFiles{cert, garbage, std::nullopt}, "the TLS library refused"), "a key file that is not PEM is refused by the TLS library");
+        check(refusedWith(TlsFiles{cert, other_key, std::nullopt}, "other-key.pem"), "a key that is not the certificate's is refused and named");
+        check(checkTlsFiles(TlsFiles{cert, enc_key, std::string(ENCRYPTED_KEY_PASSWORD)}, err, warn) && warn.empty(),
+              "an encrypted key with its password: accepted, no warning");
+        check(refusedWith(TlsFiles{cert, enc_key, std::string("wrong")}, "configured password"), "an encrypted key with the wrong password is refused");
+        check(refusedWith(TlsFiles{cert, enc_key, std::nullopt}, "enc-key.pem"), "an encrypted key without a password is refused");
+        check(checkTlsFiles(TlsFiles{cert, key, std::string("not-needed")}, err, warn) && warn.find("not encrypted") != std::string::npos,
+              "a password for a key that is not encrypted: accepted, with a warning");
+        check(checkTlsFiles(TlsFiles{cert, key, std::nullopt}, err, warn) && warn.empty(), "the warning does not stay from one call to the next");
+        ::rmdir(subdir.c_str());
+        ::unlink((dir + "/garbage.pem").c_str());
+        ::unlink((dir + "/enc-key.pem").c_str());
+    }
+
+    /* caFileProblem(): can this file hold a CA certificate? */
+    {
+        const std::string subdir = dir + "/a-directory";
+        ::mkdir(subdir.c_str(), 0700);
+        const std::string garbage = writeFile(dir, "garbage.pem", "this is not a PEM file\n");
+        const std::string no_body = writeFile(dir, "no-body.pem", "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n");
+        const std::string unterminated = writeFile(dir, "unterminated.pem", std::string(TEST_CERTIFICATE_PEM).substr(0, 200));
+        const std::string request = writeFile(dir, "request.pem", "-----BEGIN CERTIFICATE REQUEST-----\nMIIBAAAA\n-----END CERTIFICATE REQUEST-----\n");
+        const std::string two = writeFile(dir, "two.pem", std::string(UNTRUSTED_CERTIFICATE_PEM) + TEST_CERTIFICATE_PEM);
+        const std::string text_first = writeFile(dir, "text-first.pem", "Certificate:\n    Data:\n        Version: 3 (0x2)\n" + std::string(TEST_CERTIFICATE_PEM));
+        std::string crlf_text = TEST_CERTIFICATE_PEM;
+        for (std::size_t at = crlf_text.find('\n'); at != std::string::npos; at = crlf_text.find('\n', at + 2)) crlf_text.replace(at, 1, "\r\n");
+        const std::string crlf = writeFile(dir, "crlf.pem", crlf_text);
+        check(caFileProblem(cert).empty(), "a PEM certificate can be a CA file");
+        check(caFileProblem(two).empty(), "a file of two certificates can be a CA file");
+        check(caFileProblem(text_first).empty(), "text before the certificate does not matter");
+        check(caFileProblem(crlf).empty(), "a certificate with CRLF line ends can be a CA file");
+        check(caFileProblem(dir + "/absent.pem") == "cannot be read", "a missing file cannot be read");
+        check(caFileProblem(subdir) == "is a directory", "a directory is a directory");
+        check(caFileProblem(empty) == "holds no certificate in PEM form", "an empty file holds no certificate");
+        check(caFileProblem(garbage) == "holds no certificate in PEM form", "text that is not PEM holds no certificate");
+        check(caFileProblem(no_body) == "holds no certificate in PEM form", "a certificate block with no body holds no certificate");
+        check(caFileProblem(unterminated) == "holds no certificate in PEM form", "a certificate without its end line holds no certificate");
+        check(caFileProblem(request) == "holds no certificate in PEM form", "a certificate request is not a certificate");
+        check(caFileProblem(key) == "holds no certificate in PEM form", "a private key is not a certificate");
+        ::rmdir(subdir.c_str());
+        for (const auto &name : {"garbage.pem", "no-body.pem", "unterminated.pem", "request.pem", "two.pem", "text-first.pem", "crlf.pem"}) ::unlink((dir + "/" + name).c_str());
     }
 
     for (const auto &name : {"cert.pem", "key.pem", "other-key.pem", "empty.pem", "untrusted.pem"}) ::unlink((dir + "/" + name).c_str());

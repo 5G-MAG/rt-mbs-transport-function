@@ -92,6 +92,11 @@ test('test_tls_daemon',
     executable('testTlsDaemon', 'test_TlsDaemon.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
 
+# open5gs-mbstfd started with TLS settings that cannot be used: it stops at start, see the test's own file comment.
+test('test_tls_startup',
+    executable('testTlsStartup', 'test_TlsStartup.cc', install:false),
+    args : [mbstfd_exe], verbose: true, timeout: 600, protocol: 'exitcode')
+
 test('test_curl_tls',
     executable('testCurlTls', 'test_CurlTls.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
