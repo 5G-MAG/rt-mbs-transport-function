@@ -37,7 +37,10 @@ fs = import('fs')
 boost_dep = dependency('boost', version: '>=1.66.0', required: true)
 uuid_dep = dependency('uuid', required: true)
 zlib_dep = dependency('zlib', required: true)
-libmpdpp_dep = dependency('mpd++', fallback: ['libmpdpp'])
+# An installed libmpd++ is taken in preference to the libmpdpp subproject, so a version older than 0.1.0 would be linked silently.
+# Before 0.1.0 (libmpdpp commits 5928a96 and 7d581c9) the segment numbers and times of a SegmentTimeline presentation and the
+# availability end time of a live segment were not derived, and DASHManifestHandler schedules its fetches on those times.
+libmpdpp_dep = dependency('mpd++', version: '>= 0.1.0', fallback: ['libmpdpp'])
 
 test_source_subscriber_subscription = files('''
   App.cc
