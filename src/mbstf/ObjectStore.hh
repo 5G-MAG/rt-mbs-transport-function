@@ -16,6 +16,7 @@
 #pragma once
 
 #include <chrono>
+#include <format>
 #include <functional>
 #include <list>
 #include <map>
