@@ -290,7 +290,7 @@ mbstf_config_source = '''
 
 mbstf_include = include_directories('.')
 
-executable('open5gs-mbstfd',
+mbstfd_exe = executable('open5gs-mbstfd',
     sources : mbstf_sources,
     c_args : '-DDEFAULT_CONFIG_FILENAME="@0@/mbstf.yaml"'.format(open5gs_sysconfdir),
     cpp_args : '-DDEFAULT_CONFIG_FILENAME="@0@/mbstf.yaml"'.format(open5gs_sysconfdir),
