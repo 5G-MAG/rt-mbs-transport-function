@@ -76,6 +76,11 @@ public:
     bool isObjectURLActive(const std::string &url) const;
     void finishRequest(const std::string &url);
 
+    /** Set whether this handler serves a Distribution Session in OBJECT_COLLECTION operating mode, where the objects are
+     *  distributed only once and keepUpdatedInterval is ignored. Not set (OBJECT_CAROUSEL operating mode) by default.
+     */
+    void objectCollectionMode(bool object_collection_mode);
+
     /** When an object is next fetched to check it for updates at its origin, if it is fetched again at all.
      *
      * @param keep_updated_interval The keepUpdatedInterval of the object in the object manifest, in seconds, if it has one.
@@ -98,11 +103,15 @@ private:
 
     std::string generateUUID();
 
+    /** The keepUpdatedInterval of an object of the manifest that the MBSTF acts on, in seconds, if there is one. */
+    std::optional<int32_t> keepUpdatedInterval(const reftools::mbstf::Object &object) const;
+
     std::unique_ptr<std::recursive_mutex> m_objectManifestMutex;
     reftools::mbstf::ObjectManifest  m_objectManifest;
     std::map<reftools::mbstf::Object*, ObjectMetadataCache> m_objectMetadataCache;
     std::shared_ptr<ObjectStore::Object> m_manifestFile;
     bool m_refreshManifest;
+    bool m_objectCollectionMode;
 };
 
 MBSTF_NAMESPACE_STOP

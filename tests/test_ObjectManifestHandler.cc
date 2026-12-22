@@ -102,10 +102,12 @@ static std::shared_ptr<ObjectStore::Object> manifestOf(const std::optional<int> 
  * request is finished. Returns in how many seconds after the fetch the handler would fetch the object next, if it would fetch it
  * again at all. */
 static std::optional<double>
-nextFetchAfterFetching(const std::optional<int> &keep_updated_interval, seconds cache_lifetime, bool origin_cache_control)
+nextFetchAfterFetching(const std::optional<int> &keep_updated_interval, seconds cache_lifetime, bool origin_cache_control,
+                       bool collection_mode = false)
 {
     StoreOnlyController controller;
     ObjectManifestHandler handler(manifestOf(keep_updated_interval), &controller, true);
+    if (collection_mode) handler.objectCollectionMode(true);
 
     const auto fetched = std::chrono::system_clock::now();
     ObjectStore::ObjectData data(100, 'x');
@@ -161,10 +163,11 @@ struct Pulled {
 };
 
 /* The object at the origin is pulled by a PullObjectIngester, as the MBSTF pulls it, and the handler is told the request is finished. */
-static Pulled pull(const std::string &locator, const std::optional<int> &keep_updated_interval)
+static Pulled pull(const std::string &locator, const std::optional<int> &keep_updated_interval, bool collection_mode = false)
 {
     StoreOnlyController controller;
     ObjectManifestHandler handler(manifestOf(keep_updated_interval, locator), &controller, true);
+    if (collection_mode) handler.objectCollectionMode(true);
     const auto start = std::chrono::system_clock::now();
 
     PullObjectIngester ingester(controller.objectStore(), controller, std::list<PullObjectIngester::IngestItem>{
@@ -253,6 +256,29 @@ static void case_8407a1c8d815_764a7210f09c_cache_control_of_the_origin_takes_pre
           "an object pulled from an origin that sends no cache control, with a keepUpdatedInterval of an hour, is fetched again after the hour");
 }
 
+/* Case 8407a1c8d815 (ProjectTrackers #279) and case 13413e8c51a9 (ProjectTrackers #350):
+ *
+ * TS 26.517 V19.3.0 Table 6.1.2-1: "If omitted, the MBSTF shall not attempt to check for updates to the object. Ignored by the MBSTF in Object Collection operating mode."
+ *
+ * TS 26.502 V19.6.0 Table 4.5.10-1: "NOTE: Not applicable to OBJECT_COLLECTION operating mode."
+ */
+static void case_8407a1c8d815_13413e8c51a9_keepUpdatedInterval_is_ignored_in_object_collection_mode()
+{
+    /* the object manifest handler of an Object Collection Distribution Session: the objects are distributed only once */
+    check(!nextFetchAfterFetching(60, seconds(ObjectStore::Metadata::cacheExpiry()), false, true),
+          "in Object Collection operating mode, a fetched object with a keepUpdatedInterval of a minute and no max-age from its origin is not fetched again");
+    check(!nextFetchAfterFetching(60, seconds(3600), true, true),
+          "in Object Collection operating mode, a fetched object with a keepUpdatedInterval of a minute and a max-age of an hour from its origin is not fetched again");
+
+    const auto pulled = pull(g_origin + "/plain", 60, true);
+    check(pulled.stored && !pulled.next,
+          "in Object Collection operating mode, an object pulled from an origin, with a keepUpdatedInterval of a minute, is not fetched again");
+
+    /* the same object manifest in Object Carousel operating mode, where keepUpdatedInterval applies */
+    check(isAbout(nextFetchAfterFetching(60, seconds(ObjectStore::Metadata::cacheExpiry()), false), 60),
+          "in Object Carousel operating mode, a fetched object with a keepUpdatedInterval of a minute and no max-age from its origin is fetched again after the minute");
+}
+
 int main(int argc, char *argv[])
 {
     ogs_core_initialize(); // the log that Curl writes to, under the domain that App::App() makes
@@ -264,6 +290,7 @@ int main(int argc, char *argv[])
 
     case_8407a1c8d815_764a7210f09c_an_object_without_keepUpdatedInterval_is_not_checked_again();
     case_8407a1c8d815_764a7210f09c_cache_control_of_the_origin_takes_precedence_over_keepUpdatedInterval();
+    case_8407a1c8d815_13413e8c51a9_keepUpdatedInterval_is_ignored_in_object_collection_mode();
 
     if (origin) MHD_stop_daemon(origin);
 
