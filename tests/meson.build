@@ -90,3 +90,8 @@ test('test_repair_retention',
 test('test_object_manifest_handler',
     executable('testObjectManifestHandler', 'test_ObjectManifestHandler.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# Curl::getCacheControlMaxAge(): the max-age of the last response only, see the test's own file comment.
+test('test_curl_cache_control',
+    executable('testCurlCacheControl', 'test_CurlCacheControl.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('libcurl', required: true)])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
