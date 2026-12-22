@@ -85,3 +85,8 @@ test('test_server_identification',
 test('test_repair_retention',
     executable('testRepairRetention', 'test_RepairRetention.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# ObjectManifestHandler::finishRequest(): when an object of an object manifest is fetched again to check it for updates, see the test's own file comment.
+test('test_object_manifest_handler',
+    executable('testObjectManifestHandler', 'test_ObjectManifestHandler.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')

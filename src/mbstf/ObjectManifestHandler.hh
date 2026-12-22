@@ -12,7 +12,9 @@
  * https://drive.google.com/file/d/1cinCiA778IErENZ3JN52VFW-1ffHpx7Z/view
  */
 #include <chrono>
+#include <cstdint>
 #include <list>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -73,6 +75,16 @@ public:
     double getRepetitionIntervalForUrl(const std::string &url) const;
     bool isObjectURLActive(const std::string &url) const;
     void finishRequest(const std::string &url);
+
+    /** When an object is next fetched to check it for updates at its origin, if it is fetched again at all.
+     *
+     * @param keep_updated_interval The keepUpdatedInterval of the object in the object manifest, in seconds, if it has one.
+     * @param last_check When the object was last fetched, or scheduled to be.
+     * @param cache_expires When the HTTP cache lifetime of the object in the object store ends, if it is stored.
+     */
+    static std::optional<datetime_type> nextUpdateCheck(const std::optional<int32_t> &keep_updated_interval,
+                                                        const datetime_type &last_check,
+                                                        const std::optional<datetime_type> &cache_expires);
 
     static bool parseConfiguration(const std::string &section_name, Open5GSYamlIter &iter) { return false; };
     static void tidyConfiguration() {};
