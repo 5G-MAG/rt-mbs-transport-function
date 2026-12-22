@@ -22,7 +22,9 @@
 #include <cmath>
 #include <cstdio>
 #include <list>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -167,10 +169,24 @@ static bool isAbout(const std::optional<double> &after_fetch, double expected)
     return after_fetch && std::abs(after_fetch.value() - expected) < 5.0;
 }
 
+/* How many requests the origin has had for a path. */
+static std::mutex g_requestsMutex;
+static std::map<std::string, int> g_requests;
+
+static int requestsFor(const std::string &path)
+{
+    std::lock_guard<std::mutex> lock(g_requestsMutex);
+    return g_requests[path];
+}
+
 /* A local HTTP server stands in for the origin of the objects: the path /cached is sent with a max-age of an hour, any other path
  * without cache control. */
 static MHD_Result originHandler(void *, struct MHD_Connection *connection, const char *url, const char *, const char *, const char *, size_t *, void **)
 {
+    {
+        std::lock_guard<std::mutex> lock(g_requestsMutex);
+        g_requests[url]++;
+    }
     static const char body[] = "object data";
     struct MHD_Response *response = MHD_create_response_from_buffer(sizeof(body) - 1, const_cast<char *>(body), MHD_RESPMEM_PERSISTENT);
     MHD_add_response_header(response, "Content-Type", "application/octet-stream");
@@ -352,6 +368,47 @@ static void case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_adds_keep
     check(!collection.after, "in Object Collection operating mode, a fetched object is not checked, when a replacement object manifest gives it a keepUpdatedInterval");
 }
 
+/* Case 8407a1c8d815 (ProjectTrackers #279) and case 764a7210f09c (ProjectTrackers #350):
+ *
+ * TS 26.517 V19.3.0 Table 6.1.2-1: "The time interval, expressed in seconds, according to which the MBSTF is expected to check for updates made to the object at its origin"
+ *
+ * TS 26.502 V19.6.0 Table 4.5.10-1: "The maximum period of time that the MBSTF waits after acquiring the object and before checking for changes to the object at its origin Location"
+ *
+ * An origin that sends no max-age gives no cache control metadata, so the MBSTF has nothing to give precedence to: the cache lifetime
+ * of ObjectStore::Metadata::cacheExpiry() seconds that it stores for such an object is its own, and must not hold back a check that
+ * the keepUpdatedInterval calls for sooner.
+ */
+static void case_8407a1c8d815_764a7210f09c_a_keepUpdatedInterval_below_the_cache_lifetime_assumed_for_an_object_is_kept()
+{
+    const std::string path = "/short";
+    const std::string locator = g_origin + path;
+    const int interval = 2;
+    check(interval < ObjectStore::Metadata::cacheExpiry(), "the keepUpdatedInterval under test is shorter than the cache lifetime assumed for an object");
+
+    StoreOnlyController controller;
+    const auto start = std::chrono::system_clock::now();
+    ObjectManifestHandler handler(manifestOf(interval, locator), &controller, true);
+    PullObjectIngester ingester(controller.objectStore(), controller, std::list<PullObjectIngester::IngestItem>{
+                                PullObjectIngester::IngestItem("object", locator, locator)});
+    for (int i = 0; i < 100 && !controller.objectStore()->tryGetMetadata("object"); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(controller.objectStore()->tryGetMetadata("object").has_value() && requestsFor(path) == 1,
+          "an object is pulled from an origin that sends no cache control, with a keepUpdatedInterval of two seconds");
+
+    handler.finishRequest(locator);
+    auto next = handler.nextIngestItems();
+    const double due = std::chrono::duration<double>(next.first - start).count();
+    check(!next.second.empty() && due > 1.0 && due < 3.5,
+          "the object is due to be fetched again after its keepUpdatedInterval of two seconds");
+    if (next.second.empty()) return;
+
+    /* when it is due, the ingest item the handler gave is fetched */
+    std::this_thread::sleep_until(next.first);
+    ingester.fetch(next.second.front());
+    for (int i = 0; i < 50 && requestsFor(path) < 2; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(requestsFor(path) == 2,
+          "the origin is asked again after the keepUpdatedInterval of two seconds, not answered from the cache lifetime assumed for the object");
+}
+
 int main(int argc, char *argv[])
 {
     ogs_core_initialize(); // the log that Curl writes to, under the domain that App::App() makes
@@ -365,6 +422,7 @@ int main(int argc, char *argv[])
     case_8407a1c8d815_764a7210f09c_cache_control_of_the_origin_takes_precedence_over_keepUpdatedInterval();
     case_8407a1c8d815_13413e8c51a9_keepUpdatedInterval_is_ignored_in_object_collection_mode();
     case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_adds_keepUpdatedInterval_starts_the_checks_of_a_fetched_object();
+    case_8407a1c8d815_764a7210f09c_a_keepUpdatedInterval_below_the_cache_lifetime_assumed_for_an_object_is_kept();
 
     if (origin) MHD_stop_daemon(origin);
 
