@@ -110,6 +110,7 @@ long Curl::__get(const std::string& url, std::chrono::milliseconds timeout, cons
     m_receivedData.clear();                      // Clear the received data before making a new request
     m_lastModified = decltype(m_lastModified){}; // Reset the last modified date-time to the epoch before making a new request
     m_age = 0;                                   // Zero the current object age before making a new request
+    m_cacheControlMaxAge = 0;                    // and the max-age, which only a header of this response may set
 
     if (m_curl) {
         curl_easy_setopt(m_curl, CURLOPT_URL, url.c_str());
