@@ -42,6 +42,8 @@
 #include "Open5GSYamlIter.hh"
 #include "PullObjectIngester.hh"
 
+#include "ManifestRepetition.hh"
+
 #include "DASHManifestHandler.hh"
 
 using namespace std::literals::chrono_literals;
@@ -61,16 +63,13 @@ static void __tidy_config() {
     g_config.compressMpd = false;
 }
 
-static const std::chrono::milliseconds &__get_repetition_rate() {
-    if (g_config.mpdRepetitionRate) {
-        return g_config.mpdRepetitionRate.value();
-    }
+static std::chrono::milliseconds __get_repetition_rate() {
+    std::optional<std::chrono::milliseconds> streaming_rate;
     auto &context = App::self().context();
     if (context && context->manifestGlobals.manifestRepetitionRate) {
-        return context->manifestGlobals.manifestRepetitionRate.value();
+        streaming_rate = context->manifestGlobals.manifestRepetitionRate;
     }
-    static const std::chrono::milliseconds no_repetition_rate(-1);
-    return no_repetition_rate;
+    return manifestRepetitionRate(g_config.mpdRepetitionRate, streaming_rate);
 }
 
 static bool __set_repetition_rate(const std::string &value) {

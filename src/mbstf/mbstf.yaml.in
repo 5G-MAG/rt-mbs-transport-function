@@ -197,7 +197,8 @@ sbi:
 #     manifestRepetitionRate: 10s
 #     manifestRepetitionRate: 10000ms
 #
-# o If this is omitted from the configuration then the manifest will not be repeated automatically
+# o If this is omitted from the configuration then the manifest is repeated every 5 seconds, the repeat interval of the FDT Instance
+#   of rt-libflute. A value of 0 switches the repetition off.
 #
 # <DASH Manifest Handler streaming options>
 #   dashManifestHandler:
