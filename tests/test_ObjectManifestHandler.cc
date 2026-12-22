@@ -123,6 +123,44 @@ nextFetchAfterFetching(const std::optional<int> &keep_updated_interval, seconds 
     return std::chrono::duration<double>(next.first - fetched).count();
 }
 
+/* The object at LOCATOR was fetched a while ago, with the HTTP cache lifetime given (as for nextFetchAfterFetching()), under an object
+ * manifest with the keepUpdatedInterval given or without one, and the handler was told the request is finished. The object manifest is
+ * then replaced by one with the keepUpdatedInterval given, as the update of an object manifest does. Returns in how many seconds after
+ * the fetch the handler would fetch the object next, if it would fetch it again at all, first before the update and then after it. */
+struct Replaced {
+    std::optional<double> before;
+    std::optional<double> after;
+};
+
+static Replaced
+nextFetchAfterReplacingManifest(const std::optional<int> &first_interval, const std::optional<int> &replacement_interval,
+                                seconds fetched_ago, seconds cache_lifetime, bool origin_cache_control, bool collection_mode = false)
+{
+    StoreOnlyController controller;
+    ObjectManifestHandler handler(manifestOf(first_interval), &controller, true);
+    if (collection_mode) handler.objectCollectionMode(true);
+
+    const auto fetched = std::chrono::system_clock::now() - fetched_ago;
+    ObjectStore::ObjectData data(100, 'x');
+    ObjectStore::Metadata metadata("object", "application/octet-stream", LOCATOR, LOCATOR, LOCATOR, fetched,
+                                   std::nullopt, std::nullopt, fetched + cache_lifetime);
+    metadata.originCacheControl(origin_cache_control);
+    metadata.receivedTime(fetched);
+    controller.objectStore()->addObject("object", std::move(data), std::move(metadata), true);
+
+    handler.finishRequest(LOCATOR);
+
+    Replaced result;
+    auto before = handler.nextIngestItems();
+    if (!before.second.empty()) result.before = std::chrono::duration<double>(before.first - fetched).count();
+
+    handler.update(manifestOf(replacement_interval));
+
+    auto after = handler.nextIngestItems();
+    if (!after.second.empty()) result.after = std::chrono::duration<double>(after.first - fetched).count();
+    return result;
+}
+
 /* Whether a time in seconds after the fetch is the one expected: a manifest handler counts a keepUpdatedInterval from when it was made, a little before the fetch. */
 static bool isAbout(const std::optional<double> &after_fetch, double expected)
 {
@@ -279,6 +317,41 @@ static void case_8407a1c8d815_13413e8c51a9_keepUpdatedInterval_is_ignored_in_obj
           "in Object Carousel operating mode, a fetched object with a keepUpdatedInterval of a minute and no max-age from its origin is fetched again after the minute");
 }
 
+/* Case 8407a1c8d815 (ProjectTrackers #279) and case 764a7210f09c (ProjectTrackers #350):
+ *
+ * TS 26.517 V19.3.0 clause 6.2.3.4: "The list of objects described in the manifest may be updated over time by providing a replacement object manifest."
+ *
+ * TS 26.517 V19.3.0 clause 6.1.2: "For each object to be delivered in the MBS Distribution session, the attributes under the objects property in table 6.1.2-1 shall be maintained by the MBSTF."
+ *
+ * TS 26.517 V19.3.0 Table 6.1.2-1: "The time interval, expressed in seconds, according to which the MBSTF is expected to check for updates made to the object at its origin"
+ *
+ * TS 26.502 V19.6.0 Table 4.5.10-1: "The maximum period of time that the MBSTF waits after acquiring the object and before checking for changes to the object at its origin Location"
+ */
+static void case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_adds_keepUpdatedInterval_starts_the_checks_of_a_fetched_object()
+{
+    /* an object fetched ten seconds ago, whose manifest entry had no keepUpdatedInterval: it is not checked, until the replacement gives it one */
+    auto added = nextFetchAfterReplacingManifest(std::nullopt, 60, seconds(10), seconds(ObjectStore::Metadata::cacheExpiry()), false);
+    check(!added.before, "a fetched object without keepUpdatedInterval is not checked before the object manifest is replaced");
+    check(isAbout(added.after, 60),
+          "a fetched object is checked a keepUpdatedInterval after its fetch, when a replacement object manifest gives it one");
+
+    /* the keepUpdatedInterval had run out before the replacement: the check is due at once and not a whole interval after the replacement */
+    auto overdue = nextFetchAfterReplacingManifest(std::nullopt, 60, seconds(300), seconds(ObjectStore::Metadata::cacheExpiry()), false);
+    check(isAbout(overdue.after, 300),
+          "a fetched object whose keepUpdatedInterval, given by a replacement object manifest, has already run out is checked at once");
+
+    /* the origin cache control still takes precedence over the keepUpdatedInterval that the replacement gives */
+    auto cached = nextFetchAfterReplacingManifest(std::nullopt, 60, seconds(10), seconds(3600), true);
+    check(isAbout(cached.after, 3600),
+          "a fetched object whose origin gave a max-age of an hour is checked after the hour, when a replacement object manifest gives it a keepUpdatedInterval of a minute");
+
+    /* a replacement without a keepUpdatedInterval changes nothing, and neither does one in Object Collection operating mode */
+    auto not_added = nextFetchAfterReplacingManifest(std::nullopt, std::nullopt, seconds(10), seconds(ObjectStore::Metadata::cacheExpiry()), false);
+    check(!not_added.after, "a fetched object is not checked, when a replacement object manifest gives it no keepUpdatedInterval");
+    auto collection = nextFetchAfterReplacingManifest(std::nullopt, 60, seconds(10), seconds(ObjectStore::Metadata::cacheExpiry()), false, true);
+    check(!collection.after, "in Object Collection operating mode, a fetched object is not checked, when a replacement object manifest gives it a keepUpdatedInterval");
+}
+
 int main(int argc, char *argv[])
 {
     ogs_core_initialize(); // the log that Curl writes to, under the domain that App::App() makes
@@ -291,6 +364,7 @@ int main(int argc, char *argv[])
     case_8407a1c8d815_764a7210f09c_an_object_without_keepUpdatedInterval_is_not_checked_again();
     case_8407a1c8d815_764a7210f09c_cache_control_of_the_origin_takes_precedence_over_keepUpdatedInterval();
     case_8407a1c8d815_13413e8c51a9_keepUpdatedInterval_is_ignored_in_object_collection_mode();
+    case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_adds_keepUpdatedInterval_starts_the_checks_of_a_fetched_object();
 
     if (origin) MHD_stop_daemon(origin);
 

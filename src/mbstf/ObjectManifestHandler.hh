@@ -106,6 +106,11 @@ private:
     /** The keepUpdatedInterval of an object of the manifest that the MBSTF acts on, in seconds, if there is one. */
     std::optional<int32_t> keepUpdatedInterval(const reftools::mbstf::Object &object) const;
 
+    /** Schedule the check for updates of an object that has been fetched and is not waiting for another fetch, when its entry in
+     *  the manifest has a keepUpdatedInterval now. The caller holds m_objectManifestMutex.
+     */
+    void scheduleCheckOfFetchedObject(const std::shared_ptr<reftools::mbstf::Object> &object);
+
     std::unique_ptr<std::recursive_mutex> m_objectManifestMutex;
     reftools::mbstf::ObjectManifest  m_objectManifest;
     std::map<reftools::mbstf::Object*, ObjectMetadataCache> m_objectMetadataCache;
