@@ -12,9 +12,11 @@
  * https://drive.google.com/file/d/1cinCiA778IErENZ3JN52VFW-1ffHpx7Z/view
  */
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <list>
+#include <optional>
 
 #include "common.hh"
 #include "Controller.hh"
@@ -83,6 +85,9 @@ protected:
     virtual void reconfigurePacketPacketisation() = 0;
 
     virtual bool expectEncapsulatedPackets() const { return false; };
+
+    /** The IPv4 Type-of-Service / IPv6 Traffic Class that the dscpMarking of the Distribution Session asks for, if it has one. */
+    std::optional<uint8_t> trafficClass() const;
 
 private:
     void reconfigurePacketIngester();

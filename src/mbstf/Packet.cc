@@ -263,7 +263,7 @@ bool Packet::operator==(const Packet &other) const
 
 bool Packet::setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t source_port,
                                       struct in_addr *dest_address, in_port_t dest_port,
-                                      uint8_t ttl, bool do_not_fragment)
+                                      uint8_t ttl, bool do_not_fragment, uint8_t tos)
 {
     size_t payload_start = m_payloadOffset;
     if (m_haveEncapsulation) {
@@ -279,7 +279,7 @@ bool Packet::setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t 
     struct iphdr *ip = reinterpret_cast<struct iphdr*>(m_packet.data() + m_encapsulatedIpOffset);
     ip->version = 4;
     ip->ihl = static_cast<uint8_t>(sizeof(iphdr)/4);
-    ip->tos = 0;
+    ip->tos = tos;
     ip->id = 0;
     ip->frag_off = htons(do_not_fragment?0x4000:0);
     ip->ttl = ttl;
@@ -314,7 +314,7 @@ bool Packet::setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t 
 
 bool Packet::setEncapsulatedUdpHeader(struct in6_addr *source_address, in_port_t source_port,
                                       struct in6_addr *dest_address, in_port_t dest_port,
-                                      uint8_t ttl)
+                                      uint8_t ttl, uint8_t traffic_class)
 {
     size_t payload_start = m_payloadOffset;
     if (m_haveEncapsulation) {
@@ -328,7 +328,7 @@ bool Packet::setEncapsulatedUdpHeader(struct in6_addr *source_address, in_port_t
     m_haveEncapsulation = true;
 
     struct ip6_hdr *ip = reinterpret_cast<struct ip6_hdr*>(m_packet.data() + m_encapsulatedIpOffset);
-    ip->ip6_vfc = 0x60; // version = 6, tc top bits = 0
+    ip->ip6_flow = htonl((6u << 28) | (static_cast<uint32_t>(traffic_class) << 20)); // version = 6, the traffic class, flow label = 0
     ip->ip6_nxt = IPPROTO_UDP;
     ip->ip6_hlim = ttl;
     ip->ip6_src = *source_address;

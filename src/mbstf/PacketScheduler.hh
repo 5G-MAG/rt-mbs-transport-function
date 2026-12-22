@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #include "common.hh"
@@ -51,6 +52,11 @@ public:
     bool flush();
     bool reconfigure();
 
+    /** The IPv4 Type-of-Service / IPv6 Traffic Class that the packets sent to the tunnel carry, from the dscpMarking of the
+     * Distribution Session (see TrafficClass.hh); none leaves what the system gives. Takes effect on the packets that follow. */
+    PacketScheduler &trafficClass(const std::optional<uint8_t> &traffic_class);
+    const std::optional<uint8_t> &trafficClass() const { return m_trafficClass; };
+
 private:
     void startThreads();
     void haltThreads();
@@ -77,6 +83,7 @@ private:
 
     int m_sendSocket;
     struct sockaddr_storage m_sendAddress;
+    std::optional<uint8_t> m_trafficClass;
 };
 
 MBSTF_NAMESPACE_STOP

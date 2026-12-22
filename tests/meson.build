@@ -153,3 +153,8 @@ test('test_push_ingest_endpoint_tls',
 test('test_fdt_retention',
     executable('testFdtRetention', 'test_6346aba7a2f9_1fb54b48174e_fdt_retention.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Packet Distribution Method: the dscpMarking of a Distribution Session marks the IP header of the packet proxy and the packets sent to the tunnel, see the test's own file comment.
+test('test_dscp_marking_packet_session',
+    executable('testDscpMarkingPacketSession', 'test_9172573cfbe5_dscp_marking_packet_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')

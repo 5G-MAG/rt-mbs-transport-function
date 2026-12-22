@@ -27,6 +27,7 @@
 #include "PacketPacketisation.hh"
 #include "PacketScheduler.hh"
 #include "SsmPort.hh"
+#include "TrafficClass.hh"
 #include "utilities.hh"
 #include "openapi/model/CreateReqData.h"
 #include "openapi/model/DistSession.h"
@@ -146,6 +147,7 @@ void PacketController::activateOutput()
             std::shared_ptr<TunnelAddress> no_tunnel;
             std::shared_ptr<struct sockaddr> tunnel_endpoint = make_shared_sockaddr(distribution_session.getTunnel().value_or(no_tunnel));
             m_scheduler = PacketScheduler(burst_bits, abr, max_buffer, tunnel_endpoint.get(), m_packetiser.get());
+            m_scheduler.trafficClass(trafficClass());
         }
         m_scheduler.start();
     } else {
@@ -317,7 +319,15 @@ void PacketController::reconfigurePacketIngester()
 
 void PacketController::reconfigurePacketScheduler()
 {
+    m_scheduler.trafficClass(trafficClass());
     m_scheduler.reconfigure();
+}
+
+std::optional<uint8_t> PacketController::trafficClass() const
+{
+    const auto &create_req_data = distributionSession().distributionSessionReqData();
+    if (!create_req_data || !create_req_data->getDistSession()) return std::nullopt;
+    return traffic_class_of_dscp_marking(create_req_data->getDistSession()->getDscpMarking());
 }
 
 // Local functions

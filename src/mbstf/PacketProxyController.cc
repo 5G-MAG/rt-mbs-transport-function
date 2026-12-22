@@ -72,7 +72,9 @@ void PacketProxyController::setPacketPacketisation()
     const auto &tun_endpoint = dist_session.getTunnelAddr();
     in_port_t tun_port = dist_session.getTunnelPortNumber();
     uint16_t mtu = static_cast<uint16_t>(tunnelled_inner_packet_mtu(ssm, tun_endpoint, tun_port));
-    packetPacketiser(new PacketProxyPacketisation(mtu, ssm));
+    auto packetiser = new PacketProxyPacketisation(mtu, ssm);
+    packetiser->trafficClass(trafficClass());
+    packetPacketiser(packetiser);
 }
 
 void PacketProxyController::unsetPacketPacketisation()
@@ -90,6 +92,7 @@ void PacketProxyController::reconfigurePacketPacketisation()
         in_port_t tun_port = dist_session.getTunnelPortNumber();
         uint16_t mtu = static_cast<uint16_t>(tunnelled_inner_packet_mtu(ssm, tun_endpoint, tun_port));
         packetiser->mtu(mtu);
+        packetiser->trafficClass(trafficClass());
         packetiser->reconfigure();
     }
 }

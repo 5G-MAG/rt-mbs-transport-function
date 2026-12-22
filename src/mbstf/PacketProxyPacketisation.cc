@@ -50,13 +50,15 @@ bool PacketProxyPacketisation::modifyPacket(Packet &buffer)
         auto src_sin = std::reinterpret_pointer_cast<struct sockaddr_in>(src_addr);
         auto dest_sin = std::reinterpret_pointer_cast<struct sockaddr_in>(dest_addr);
 
-        buffer.setEncapsulatedUdpHeader(&src_sin->sin_addr, port, &dest_sin->sin_addr, port);
+        /* The IP header that this proxy makes is marked as the dscpMarking of the Distribution Session asks.
+           Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.4. */
+        buffer.setEncapsulatedUdpHeader(&src_sin->sin_addr, port, &dest_sin->sin_addr, port, 64, false, m_trafficClass.value_or(0));
         return true;
     } else if (src_addr->sa_family == AF_INET6) {
         auto src_sin6 = std::reinterpret_pointer_cast<struct sockaddr_in6>(src_addr);
         auto dest_sin6 = std::reinterpret_pointer_cast<struct sockaddr_in6>(dest_addr);
 
-        buffer.setEncapsulatedUdpHeader(&src_sin6->sin6_addr, port, &dest_sin6->sin6_addr, port);
+        buffer.setEncapsulatedUdpHeader(&src_sin6->sin6_addr, port, &dest_sin6->sin6_addr, port, 64, m_trafficClass.value_or(0));
         return true;
     }
 

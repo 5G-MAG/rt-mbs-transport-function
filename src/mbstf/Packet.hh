@@ -73,8 +73,9 @@ public:
 
     bool operator==(const Packet &other) const;
 
-    bool setEncapsulatedUdpHeader(struct in6_addr *source_address, in_port_t source_port, struct in6_addr *dest_address, in_port_t dest_port, uint8_t ttl = 64);
-    bool setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t source_port, struct in_addr *dest_address, in_port_t dest_port, uint8_t ttl = 64, bool do_not_fragment = false);
+    /* traffic_class is the IPv6 Traffic Class octet, and tos the IPv4 Type-of-Service octet, of the header that is made (see TrafficClass.hh). */
+    bool setEncapsulatedUdpHeader(struct in6_addr *source_address, in_port_t source_port, struct in6_addr *dest_address, in_port_t dest_port, uint8_t ttl = 64, uint8_t traffic_class = 0);
+    bool setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t source_port, struct in_addr *dest_address, in_port_t dest_port, uint8_t ttl = 64, bool do_not_fragment = false, uint8_t tos = 0);
 
     size_t size() const { return m_payloadEndOffset - m_payloadOffset; };
     DataView payload() const { return DataView(m_packet, m_payloadOffset, m_payloadEndOffset - m_payloadOffset); };
