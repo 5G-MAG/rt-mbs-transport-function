@@ -79,7 +79,7 @@ ObjectManifestHandler::ObjectManifestHandler(const std::shared_ptr<ObjectStore::
             auto eft_dt = iso8601_utc_str_to_time_point(eft.value());
             if (fetch_time < eft_dt) fetch_time = eft_dt;
         }
-        m_objectMetadataCache.insert(std::make_pair(obj.value().get(), ObjectMetadataCache{fetch_time, false}));
+        m_objectMetadataCache.insert(std::make_pair(obj.value().get(), ObjectMetadataCache{fetch_time, false, false}));
     }
 }
 
@@ -201,7 +201,7 @@ bool ObjectManifestHandler::update(const std::shared_ptr<ObjectStore::Object> &n
             /* object same or update */
             (*old_it->value()) = std::move(*new_it->value());
             new_manifest.removeObjects(*new_it);
-            scheduleCheckOfFetchedObject(old_it->value());
+            updateCheckOfFetchedObject(old_it->value());
         }
     }
 
@@ -220,7 +220,7 @@ bool ObjectManifestHandler::update(const std::shared_ptr<ObjectStore::Object> &n
             auto eft_dt = iso8601_utc_str_to_time_point(eft.value());
             if (fetch_time < eft_dt) fetch_time = eft_dt;
         }
-        m_objectMetadataCache.insert(std::make_pair(obj.value().get(), ObjectMetadataCache{fetch_time, false}));
+        m_objectMetadataCache.insert(std::make_pair(obj.value().get(), ObjectMetadataCache{fetch_time, false, false}));
         m_objectManifest.addObjects(obj);
     }
 
@@ -361,6 +361,7 @@ void ObjectManifestHandler::finishRequest(const std::string &url)
 
                 if (next_fetch_time) {
                     obj_meta_it->second.nextFetchTime = next_fetch_time.value();
+                    obj_meta_it->second.updateCheck = true;
                 } else {
                     /* no next fetch time, so remove from updates */
                     m_objectMetadataCache.erase(obj_meta_it);
@@ -383,13 +384,20 @@ std::optional<int32_t> ObjectManifestHandler::keepUpdatedInterval(const Object &
     return object.getKeepUpdatedInterval();
 }
 
-void ObjectManifestHandler::scheduleCheckOfFetchedObject(const std::shared_ptr<Object> &object)
+void ObjectManifestHandler::updateCheckOfFetchedObject(const std::shared_ptr<Object> &object)
 {
+    auto keep_updated_interval = keepUpdatedInterval(*object);
+
+    auto cache_it = m_objectMetadataCache.find(object.get());
+    if (cache_it != m_objectMetadataCache.end()) {
+        // A replacement manifest that takes the keepUpdatedInterval away from an object ends the check that was pending for it.
+        // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
+        if (!keep_updated_interval && cache_it->second.updateCheck && !cache_it->second.beenRequested) m_objectMetadataCache.erase(cache_it);
+        return;
+    }
+
     // A replacement manifest can give an object with no check pending a keepUpdatedInterval, and it is then checked from when it was received.
     // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
-    if (m_objectMetadataCache.find(object.get()) != m_objectMetadataCache.end()) return;
-
-    auto keep_updated_interval = keepUpdatedInterval(*object);
     if (!keep_updated_interval) return;
 
     auto &latest_fetch_time = object->getLatestFetchTime();
@@ -401,7 +409,7 @@ void ObjectManifestHandler::scheduleCheckOfFetchedObject(const std::shared_ptr<O
     std::optional<datetime_type> origin_cache_expires;
     if (obj_metadata_ptr->originCacheControl()) origin_cache_expires = obj_metadata_ptr->cacheExpires();
     auto next_fetch_time = nextUpdateCheck(keep_updated_interval, obj_metadata_ptr->receivedTime(), origin_cache_expires);
-    if (next_fetch_time) m_objectMetadataCache.insert(std::make_pair(object.get(), ObjectMetadataCache{next_fetch_time.value(), false}));
+    if (next_fetch_time) m_objectMetadataCache.insert(std::make_pair(object.get(), ObjectMetadataCache{next_fetch_time.value(), false, true}));
 }
 
 std::string ObjectManifestHandler::generateUUID() {
