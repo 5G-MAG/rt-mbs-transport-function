@@ -128,3 +128,8 @@ test('test_obj_distribution_base_url_needs_ingest_base_url',
 test('test_push_ingest_server_header',
     executable('testPushIngestServerHeader', 'test_ad3e7023db9a_6c8bc5b3aad0_push_ingest_server_header.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests]),
     args : [mbstfd_exe], verbose: true, timeout: 180, protocol: 'exitcode')
+
+# The object push endpoint of the real open5gs-mbstfd with a tls block: HTTPS, and nothing else, see the test's own file comment.
+test('test_push_ingest_endpoint_tls',
+    executable('testPushIngestEndpointTls', 'test_4ed483cc0a65_b1d5cc3eaac6_push_ingest_endpoint_tls.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests]),
+    args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
