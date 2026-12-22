@@ -1639,19 +1639,32 @@ static std::shared_ptr<ObjDistributionData> get_object_distribution_data(const D
 
 }
 
+// The largest JSON body that is taken when no maximum is configured.
+// Basis: 3GPP TS 29.501 V19.5.0, clause 6.2.
+static constexpr size_t kMaxJsonBodySize = 16000000;
+
+// The common cause list has no entry for the application error that 413 has, so it is registered here.
+// Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.7.2.
+static const ProblemCause &_maxJsonSizeExceeded()
+{
+    static const ProblemCause &cause = ProblemCause::registerCause(
+        "MAX_JSON_SIZE_EXCEEDED", OGS_SBI_HTTP_STATUS_PAYLOAD_TOO_LARGE, "Content Too Large",
+        "The request is rejected because the size of the JSON body exceeds the allowed maximum.");
+    return cause;
+}
+
 static bool request_too_large(Open5GSSBIRequest &request, Open5GSSBIStream &stream, int path_segments,
                               Open5GSSBIMessage &message, const NfServer::AppMetadata &app_meta,
                               const std::optional<NfServer::InterfaceMetadata> &api)
 {
-    const auto &max_size = App::self().context()->maxRequestBodySize;
-    if (!max_size || request.contentLength() <= *max_size) return false;
+    const size_t max_size = App::self().context()->maxRequestBodySize.value_or(kMaxJsonBodySize);
+    if (request.contentLength() <= max_size) return false;
 
     std::ostringstream err;
-    err << "Request body of " << request.contentLength() << " bytes exceeds the configured maximum of "
-        << *max_size << " bytes";
+    err << "Request body of " << request.contentLength() << " bytes exceeds the maximum of " << max_size << " bytes";
     ogs_error("%s", err.str().c_str());
-    ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_PAYLOAD_TOO_LARGE, path_segments, message,
-                                            app_meta, api, "Payload Too Large", err.str()));
+    ogs_assert(true == NfServer::sendError(stream, _maxJsonSizeExceeded(), path_segments, message, app_meta, api,
+                                            std::nullopt, err.str()));
     return true;
 }
 

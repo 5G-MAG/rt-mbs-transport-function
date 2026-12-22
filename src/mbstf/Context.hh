@@ -211,9 +211,8 @@ public:
          */
         std::optional<std::chrono::milliseconds> manifestRepetitionRate = std::nullopt;
     } manifestGlobals; //< ManifestHandler global configuration (can be overridden by ManifestHandler implement specific config)
-    // TS 29.500 V18.10.0 cl.5.2.7.2/table 5.2.7.1-1: 413 (Payload Too Large) is mandatory for
-    // PATCH and POST. No clause, and no MBSTF documented default, names a byte limit
-    // -- unset means no limit is enforced, as before this option existed.
+    // TS 29.500 V19.7.1 cl.5.2.7.2/table 5.2.7.1-1: 413 (Content Too Large) is mandatory for PATCH and POST. No
+    // configuration key sets this limit; unset, the 16 million octets that TS 29.501 V19.5.0 cl.6.2 allows a JSON body apply.
     std::optional<size_t> maxRequestBodySize;
 
     /** Parse a configuration time duration string

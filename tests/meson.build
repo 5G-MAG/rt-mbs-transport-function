@@ -47,6 +47,11 @@ test('test_status_notify_callback_header',
     executable('testStatusNotifyCallbackHeader', 'test_b0fd40ee24e8_96c98403eb43_status_notify_callback_header.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
 
+# The Nmbstf-distsession API of the real open5gs-mbstfd: the JSON body of a request has at most 16 million octets, see the test's own file comment.
+test('test_json_body_limit',
+    executable('testJsonBodyLimit', 'test_1279e15560da_json_body_limit.cc', install:false, dependencies : [dependency('libcurl', required: true)]),
+    args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
 test('test_push_object_ingester',
     executable('testPushObjectIngester', 'test_PushObjectIngester.cc', test_source_push_object_ingester, install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 600, protocol: 'exitcode')
