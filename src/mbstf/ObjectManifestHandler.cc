@@ -151,7 +151,10 @@ std::pair<ManifestHandler::time_type, ManifestHandler::ingest_list> ObjectManife
             }
             if (ingest_time == obj_fetch_time) {
                 ogs_debug("Adding object to ingest list");
-                ingest_items.push_back(PullObjectIngester::IngestItem(fetch_object_metadata));
+                // The cache lifetime assumed for an object whose origin gave none is not cache control of the origin, so it must not hold back a check that is due.
+                // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
+                const bool force_recache = obj_metadata_ptr && !obj_metadata_ptr->originCacheControl();
+                ingest_items.push_back(PullObjectIngester::IngestItem(fetch_object_metadata, std::nullopt, force_recache));
             }
         }
     }
