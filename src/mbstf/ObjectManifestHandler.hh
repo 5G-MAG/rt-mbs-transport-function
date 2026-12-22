@@ -99,6 +99,7 @@ private:
     struct ObjectMetadataCache {
         datetime_type nextFetchTime;
         bool beenRequested;
+        bool updateCheck; ///< nextFetchTime is a check of an object that has been fetched for updates at its origin, not its first fetch
     };
 
     std::string generateUUID();
@@ -106,10 +107,11 @@ private:
     /** The keepUpdatedInterval of an object of the manifest that the MBSTF acts on, in seconds, if there is one. */
     std::optional<int32_t> keepUpdatedInterval(const reftools::mbstf::Object &object) const;
 
-    /** Schedule the check for updates of an object that has been fetched and is not waiting for another fetch, when its entry in
-     *  the manifest has a keepUpdatedInterval now. The caller holds m_objectManifestMutex.
+    /** Bring the check for updates of an object that has been fetched in line with its entry in the manifest now: schedule it, when
+     *  the entry has a keepUpdatedInterval and no fetch is waiting, and drop it, when the entry has none. The first fetch of an
+     *  object is not a check for updates and is kept. The caller holds m_objectManifestMutex.
      */
-    void scheduleCheckOfFetchedObject(const std::shared_ptr<reftools::mbstf::Object> &object);
+    void updateCheckOfFetchedObject(const std::shared_ptr<reftools::mbstf::Object> &object);
 
     std::unique_ptr<std::recursive_mutex> m_objectManifestMutex;
     reftools::mbstf::ObjectManifest  m_objectManifest;

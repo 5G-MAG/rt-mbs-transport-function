@@ -370,6 +370,47 @@ static void case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_adds_keep
 
 /* Case 8407a1c8d815 (ProjectTrackers #279) and case 764a7210f09c (ProjectTrackers #350):
  *
+ * TS 26.517 V19.3.0 Table 6.1.2-1: "If omitted, the MBSTF shall not attempt to check for updates to the object."
+ *
+ * TS 26.502 V19.6.0 Table 4.5.10-1: "If omitted, the MBSTF shall not attempt to check for updates to the object."
+ *
+ * A replacement object manifest that takes the keepUpdatedInterval away from an object leaves the check that was pending for it with
+ * the earlier object manifest scheduled, and the MBSTF would then fetch the object once more to check it for updates. An object that
+ * the MBSTF has not fetched yet is still fetched once, the keepUpdatedInterval is about checking it for updates after that.
+ */
+static void case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_removes_keepUpdatedInterval_ends_the_checks_of_a_fetched_object()
+{
+    /* an object fetched ten seconds ago under a keepUpdatedInterval of a minute, counted from when the handler was made, so seventy seconds after the fetch:
+     * its check is pending until the replacement takes the keepUpdatedInterval away */
+    auto removed = nextFetchAfterReplacingManifest(60, std::nullopt, seconds(10), seconds(ObjectStore::Metadata::cacheExpiry()), false);
+    check(isAbout(removed.before, 70),
+          "a fetched object with a keepUpdatedInterval of a minute is checked after the minute, before the object manifest is replaced");
+    check(!removed.after, "a fetched object is not checked, when a replacement object manifest takes its keepUpdatedInterval away");
+
+    /* the same where the origin gave the object a max-age of an hour: the check is pending at the end of that hour */
+    auto removed_cached = nextFetchAfterReplacingManifest(60, std::nullopt, seconds(10), seconds(3600), true);
+    check(isAbout(removed_cached.before, 3600),
+          "a fetched object whose origin gave a max-age of an hour is checked after the hour, before the object manifest is replaced");
+    check(!removed_cached.after,
+          "a fetched object whose origin gave a max-age of an hour is not checked, when a replacement object manifest takes its keepUpdatedInterval away");
+
+    /* the replacement keeps the keepUpdatedInterval, or changes it: the check goes on */
+    auto kept = nextFetchAfterReplacingManifest(60, 60, seconds(10), seconds(ObjectStore::Metadata::cacheExpiry()), false);
+    check(isAbout(kept.after, 70), "a fetched object is still checked after its keepUpdatedInterval, when a replacement object manifest keeps it");
+
+    /* an object that is not fetched yet is still fetched once */
+    {
+        StoreOnlyController controller;
+        ObjectManifestHandler handler(manifestOf(60), &controller, true);
+        check(!handler.nextIngestItems().second.empty(), "an object that is not fetched yet is due to be fetched");
+        handler.update(manifestOf(std::nullopt));
+        check(!handler.nextIngestItems().second.empty(),
+              "an object that is not fetched yet is still due to be fetched once, when a replacement object manifest takes its keepUpdatedInterval away");
+    }
+}
+
+/* Case 8407a1c8d815 (ProjectTrackers #279) and case 764a7210f09c (ProjectTrackers #350):
+ *
  * TS 26.517 V19.3.0 Table 6.1.2-1: "The time interval, expressed in seconds, according to which the MBSTF is expected to check for updates made to the object at its origin"
  *
  * TS 26.502 V19.6.0 Table 4.5.10-1: "The maximum period of time that the MBSTF waits after acquiring the object and before checking for changes to the object at its origin Location"
@@ -422,6 +463,7 @@ int main(int argc, char *argv[])
     case_8407a1c8d815_764a7210f09c_cache_control_of_the_origin_takes_precedence_over_keepUpdatedInterval();
     case_8407a1c8d815_13413e8c51a9_keepUpdatedInterval_is_ignored_in_object_collection_mode();
     case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_adds_keepUpdatedInterval_starts_the_checks_of_a_fetched_object();
+    case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_removes_keepUpdatedInterval_ends_the_checks_of_a_fetched_object();
     case_8407a1c8d815_764a7210f09c_a_keepUpdatedInterval_below_the_cache_lifetime_assumed_for_an_object_is_kept();
 
     if (origin) MHD_stop_daemon(origin);
