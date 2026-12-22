@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <utility>
 #include <chrono>
+#include <format>
 #include <iostream>
 #include <string>
 
@@ -32,6 +33,8 @@
 #include "hash.hh"
 #include "ObjectListController.hh"
 #include "ObjectStore.hh"
+#include "ServerIdentification.hh"
+#include "mbstf-version.h"
 
 #include "PushObjectIngester.hh"
 
@@ -43,6 +46,7 @@ static void request_completion_callback(void *cls, struct MHD_Connection *connec
 static MHD_Result handle_request(void *cls, struct MHD_Connection *connection, const char *url, const char *method,
                                  const char *version, const char *upload_data, size_t *upload_data_size, void **con_cls);
 static std::optional<PushObjectIngester::Request::time_type> parse_http_date_time(const std::optional<std::string> &date_time_str);
+static void add_server_header(struct MHD_Response *response);
 
 /********************** PushObjectIngester::Request ***********************/
 
@@ -220,6 +224,8 @@ void PushObjectIngester::Request::requestHandler(struct MHD_Connection *connecti
         MHD_add_response_header(m_mhdResponse, "Content-Type", "text/plain");
     }
 
+    add_server_header(m_mhdResponse);
+
     ogs_info("Queue response (%u) for %s to microhttpd", m_statusCode, m_urlPath.c_str());
     // Queue the request
     MHD_queue_response(connection, m_statusCode, m_mhdResponse);
@@ -236,6 +242,7 @@ MHD_Result PushObjectIngester::Request::queueRefusal(struct MHD_Connection *conn
                                                                     const_cast<char*>(m_errorDetail.data()),
                                                                     MHD_RESPMEM_MUST_COPY);
     if (!m_errorDetail.empty()) MHD_add_response_header(response, "Content-Type", "text/plain");
+    add_server_header(response);
     ogs_info("Refusing push of %s with %u %s", m_urlPath.c_str(), m_statusCode, m_errorReason.c_str());
     /* Reported as requestHandler() reports a failed push, so a refused push also counts toward
        mbstf.consecutiveIngestFailuresBeforeDeactivate. */
@@ -759,6 +766,15 @@ const std::string &PushObjectIngester::getIngestServerPrefix()
 
 /********* private functions **********/
 
+static void add_server_header(struct MHD_Response *response)
+{
+    // Every answer of the push endpoint identifies the MBSTF to the pushing client, whether it acknowledges the object or refuses it.
+    // Basis: 3GPP TS 26.517 V19.3.0, clauses 8.2.3.3.1 and 8.2.3.3.3.
+    static const std::string value = serverident::headerValue("MBSTF", serverident::localHostName(),
+                                                              std::format("{}/{}; microhttpd/{}", MBSTF_NAME, MBSTF_VERSION, MHD_get_version()));
+    MHD_add_response_header(response, "Server", value.c_str());
+}
+
 #if 0
 static MHD_Result gatherHeaders(void *cls, MHD_ValueKind kind, char const *key, char const *value)
 {
@@ -822,6 +838,7 @@ static MHD_Result handle_request(void *cls, struct MHD_Connection *connection, c
         if (!ingester) {
             ogs_warn("Object push to %s refused: no such ingest session", url ? url : "(none)");
             struct MHD_Response *resp = MHD_create_response_from_buffer(0, (void*)"", MHD_RESPMEM_PERSISTENT);
+            add_server_header(resp);
             MHD_Result rv = MHD_queue_response(connection, *con_cls ? MHD_HTTP_SERVICE_UNAVAILABLE : MHD_HTTP_NOT_FOUND, resp);
             MHD_destroy_response(resp);
             *upload_data_size = 0;

@@ -100,3 +100,8 @@ test('test_curl_cache_control',
 test('test_obj_distribution_base_url_needs_ingest_base_url',
     executable('testObjDistributionBaseUrl', 'test_b4cd68b9ffd3_1bec996b7a36_objDistributionBaseUrl_needs_objIngestBaseUrl.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# The object push endpoint of the real open5gs-mbstfd: its answers carry the Server header, see the test's own file comment.
+test('test_push_ingest_server_header',
+    executable('testPushIngestServerHeader', 'test_ad3e7023db9a_6c8bc5b3aad0_push_ingest_server_header.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests]),
+    args : [mbstfd_exe], verbose: true, timeout: 180, protocol: 'exitcode')
