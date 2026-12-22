@@ -198,6 +198,7 @@ bool ObjectManifestHandler::update(const std::shared_ptr<ObjectStore::Object> &n
             /* object same or update */
             (*old_it->value()) = std::move(*new_it->value());
             new_manifest.removeObjects(*new_it);
+            scheduleCheckOfFetchedObject(old_it->value());
         }
     }
 
@@ -377,6 +378,27 @@ std::optional<int32_t> ObjectManifestHandler::keepUpdatedInterval(const Object &
     if (m_objectCollectionMode) return std::nullopt;
 
     return object.getKeepUpdatedInterval();
+}
+
+void ObjectManifestHandler::scheduleCheckOfFetchedObject(const std::shared_ptr<Object> &object)
+{
+    // A replacement manifest can give an object with no check pending a keepUpdatedInterval, and it is then checked from when it was received.
+    // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
+    if (m_objectMetadataCache.find(object.get()) != m_objectMetadataCache.end()) return;
+
+    auto keep_updated_interval = keepUpdatedInterval(*object);
+    if (!keep_updated_interval) return;
+
+    auto &latest_fetch_time = object->getLatestFetchTime();
+    if (latest_fetch_time && datetime_type::clock::now() >= iso8601_utc_str_to_time_point(latest_fetch_time.value())) return;
+
+    auto obj_metadata_ptr = m_controller->objectStore()->findMetadataByURL(object->getLocator());
+    if (!obj_metadata_ptr) return; /* not fetched yet, nothing to check */
+
+    std::optional<datetime_type> origin_cache_expires;
+    if (obj_metadata_ptr->originCacheControl()) origin_cache_expires = obj_metadata_ptr->cacheExpires();
+    auto next_fetch_time = nextUpdateCheck(keep_updated_interval, obj_metadata_ptr->receivedTime(), origin_cache_expires);
+    if (next_fetch_time) m_objectMetadataCache.insert(std::make_pair(object.get(), ObjectMetadataCache{next_fetch_time.value(), false}));
 }
 
 std::string ObjectManifestHandler::generateUUID() {
