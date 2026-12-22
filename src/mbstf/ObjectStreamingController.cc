@@ -29,9 +29,12 @@
 #include "ControllerFactory.hh"
 #include "DistributionSession.hh"
 #include "Event.hh"
+#include "App.hh"
+#include "Context.hh"
 #include "ManifestHandlerFactory.hh"
 #include "ObjectController.hh"
 #include "ObjectListPackager.hh"
+#include "ObjectManifestHandler.hh"
 #include "ObjectStore.hh"
 #include "PullObjectIngester.hh"
 #include "PushObjectIngester.hh"
@@ -116,6 +119,41 @@ void ObjectStreamingController::deactivateObjectPackager() {
 std::shared_ptr<ObjectListPackager> ObjectStreamingController::getObjectListPackager() const
 {
     return std::dynamic_pointer_cast<ObjectListPackager>(packager());
+}
+
+bool ObjectStreamingController::includeManifest()
+{
+    return !std::dynamic_pointer_cast<ObjectManifestHandler>(manifestHandler());
+}
+
+void ObjectStreamingController::configureManifestHandler(ManifestHandler &manifest_handler)
+{
+    // The objects of a segment stream whose manifest does not date them (an explicit object manifest) are dated from their first byte, with the configured times.
+    // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
+    auto *object_manifest_hndlr = dynamic_cast<ObjectManifestHandler*>(&manifest_handler);
+    if (!object_manifest_hndlr) return;
+    const auto times = streamingTimes();
+    object_manifest_hndlr->objectStreamingMode(true, times.first, times.second);
+}
+
+std::pair<std::optional<std::chrono::milliseconds>, std::optional<std::chrono::milliseconds> > ObjectStreamingController::streamingTimes() const
+{
+    const auto &globals = App::self().context()->manifestGlobals;
+    return std::make_pair(globals.distributionOffset, globals.cleanUpTime);
+}
+
+bool ObjectStreamingController::checkObjectActiveInManifest(const std::shared_ptr<ObjectStore::Object> &object)
+{
+    /* Only the object manifest says which objects are active; the DASH handler leaves every object that it fetched to the packager. */
+    const auto object_manifest_hndlr = std::dynamic_pointer_cast<const ObjectManifestHandler>(manifestHandler());
+    if (!object_manifest_hndlr) return true;
+    return object_manifest_hndlr->isObjectURLActive(object->second.getOriginalUrl());
+}
+
+void ObjectStreamingController::finishRequestInManifestHandler(const std::shared_ptr<ObjectStore::Object> &object)
+{
+    auto object_manifest_hndlr = std::dynamic_pointer_cast<ObjectManifestHandler>(manifestHandler());
+    if (object_manifest_hndlr) object_manifest_hndlr->finishRequest(object->second.getOriginalUrl());
 }
 
 void ObjectStreamingController::sendToPackager(const std::shared_ptr<ObjectStore::Object> &object)

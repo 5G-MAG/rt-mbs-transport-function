@@ -124,6 +124,7 @@ void ObjectManifestController::processEvent(Event &event, SubscriptionService &e
                             object->second.keepAfterSend(false);
                             throw std::runtime_error("Could not find suitable manifest handler");
                         }
+                        configureManifestHandler(*manifest_handler);
                         manifestHandler(std::move(manifest_handler));
                         manifestHandlerCreated();
                         if (includeManifest()) {
@@ -528,12 +529,12 @@ std::string ObjectManifestController::generateUUID()
    TS 26.502 V18.6.0 table 6.1-1, rows OBJECT_COLLECTION and OBJECT_CAROUSEL, of the MBS Distribution
    Session parameters: "shall cite a single object manifest URL in Object acquisition identifiers."
 
-   OBJECT_STREAMING allows one Application Service Entry Point per type, but only DASH is implemented,
-   so one is accepted. TS 29.581 V18.6.0 can carry only one for PUSH anyway: objAcquisitionIdPush is
-   0..1 in table 6.1.6.2.5-1. */
+   OBJECT_STREAMING takes one Application Service Entry Point: the Distribution Session has one manifest
+   handler, and a second entry point is not permitted in this release (TS 26.517 clause 5.1.1).
+   TS 29.581 V18.6.0 can carry only one for PUSH anyway: objAcquisitionIdPush is 0..1 in table 6.1.6.2.5-1. */
 static const char *acquisition_id_rule(const std::string &operating_mode)
 {
-    if (operating_mode == "STREAMING") return "at most one Application Service Entry Point per manifest type this MBSTF implements";
+    if (operating_mode == "STREAMING") return "a single Application Service Entry Point (TS 26.517 V19.3.0 clause 5.1.1)";
     return "a single object manifest URL (TS 26.502 V18.6.0 table 6.1-1)";
 }
 
@@ -549,14 +550,11 @@ static void validate_pull_acquisition_method(DistributionSession &distributionSe
     if (distributionSession.getObjectAcquisitionMethod() == "PULL") {
         const std::string &mode = distributionSession.getObjectDistributionOperatingMode();
         auto &pull_urls = distributionSession.getObjectAcquisitionPullUrls();
-        /* STREAMING takes one identifier per Application Service Entry Point type
-           (TS 26.502 V18.6.0 table 6.1-1, OBJECT_STREAMING: "shall cite a single Application Service Entry Point URL of each type"),
-           so no more than the manifest types registered as suitable for streaming. */
-        const size_t max_ids = (mode == "STREAMING") ?
-                ManifestHandlerFactory::numberOfManifestHandlerTypes(SUITABLE_FOR_STREAMING) : 1;
+        /* STREAMING takes one Application Service Entry Point, however many types of entry point this MBSTF can handle: one manifest handler serves the session.
+           Basis: 3GPP TS 26.517 V19.3.0, clause 5.1.1. */
+        const size_t max_ids = 1;
         if (!pull_urls.has_value() || pull_urls->empty() || pull_urls->size() > max_ids) {
-            throw ModelException(std::string(mode == "STREAMING" ? "must contain between one and " + std::to_string(max_ids) + " items"
-                                                                 : std::string("must contain exactly one item")) +
+            throw ModelException(std::string("must contain exactly one item") +
                                  " for objDistributionOperatingMode " + mode + ": " +
                                  acquisition_id_rule(mode), "ObjDistributionData",
                                  "distSession.objDistributionData.objAcquisitionIdsPull",

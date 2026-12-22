@@ -72,6 +72,22 @@ public:
     const reftools::mbstf::ObjectManifest::ObjectsType &getObjects() const;
     std::list<std::shared_ptr<reftools::mbstf::Object> > getActiveObjects() const;
 
+    /** Set whether this handler serves a Distribution Session in OBJECT_STREAMING operating mode, where the objects of the manifest are the
+     *  object list of a segment stream. Not set by default.
+     *
+     *  In this mode the objects are distributed once and keepUpdatedInterval is ignored, an object that a replacement manifest no longer lists
+     *  is not taken out of the object store (it may be waiting to be sent), and each object that is fetched is given the distribution offset
+     *  and the clean-up time to work its availability start and end time out from the first byte received (an unset offset is an offset of
+     *  zero, an unset clean-up time gives no end time).
+     *
+     * @param object_streaming_mode Whether the Distribution Session is in OBJECT_STREAMING operating mode.
+     * @param distribution_offset The configured distribution offset.
+     * @param clean_up_time The configured clean-up time.
+     */
+    void objectStreamingMode(bool object_streaming_mode,
+                             const std::optional<std::chrono::milliseconds> &distribution_offset = std::nullopt,
+                             const std::optional<std::chrono::milliseconds> &clean_up_time = std::nullopt);
+
     double getRepetitionIntervalForUrl(const std::string &url) const;
     bool isObjectURLActive(const std::string &url) const;
     void finishRequest(const std::string &url);
@@ -117,6 +133,9 @@ private:
     reftools::mbstf::ObjectManifest  m_objectManifest;
     std::map<reftools::mbstf::Object*, ObjectMetadataCache> m_objectMetadataCache;
     std::shared_ptr<ObjectStore::Object> m_manifestFile;
+    bool m_objectStreamingMode;
+    std::optional<std::chrono::milliseconds> m_distributionOffset;
+    std::optional<std::chrono::milliseconds> m_cleanUpTime;
     bool m_refreshManifest;
     bool m_objectCollectionMode;
 };

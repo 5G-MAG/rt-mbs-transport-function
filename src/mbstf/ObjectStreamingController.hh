@@ -13,9 +13,12 @@
  * https://drive.google.com/file/d/1cinCiA778IErENZ3JN52VFW-1ffHpx7Z/view
  */
 
+#include <chrono>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "common.hh"
 #include "openapi/model/ObjDistributionData.h"
@@ -64,7 +67,13 @@ protected:
     virtual void setObjectPackager();
     virtual void activateObjectPackager();
     virtual void deactivateObjectPackager();
-    virtual bool includeManifest() { return true; };
+    /* The presentation manifest (the DASH MPD) is part of the segment stream; an object manifest is only the list of its objects. */
+    virtual bool includeManifest() override;
+    /* The distribution offset and the clean-up time of the configuration, for the objects of an object manifest. */
+    virtual std::pair<std::optional<std::chrono::milliseconds>, std::optional<std::chrono::milliseconds> > streamingTimes() const;
+    virtual void configureManifestHandler(ManifestHandler &manifest_handler) override;
+    virtual bool checkObjectActiveInManifest(const std::shared_ptr<ObjectStore::Object> &object) override;
+    virtual void finishRequestInManifestHandler(const std::shared_ptr<ObjectStore::Object> &object) override;
     virtual void sendToPackager(const std::shared_ptr<ObjectStore::Object> &object);
 
 private:

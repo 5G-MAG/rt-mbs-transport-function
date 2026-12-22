@@ -64,6 +64,9 @@ ObjectManifestHandler::ObjectManifestHandler(const std::shared_ptr<ObjectStore::
     ,m_objectManifest(ingest_manifest(object))
     ,m_objectMetadataCache()
     ,m_manifestFile(object)
+    ,m_objectStreamingMode(false)
+    ,m_distributionOffset()
+    ,m_cleanUpTime()
     ,m_refreshManifest(false)
     ,m_objectCollectionMode(false)
 {
@@ -159,6 +162,15 @@ std::pair<ManifestHandler::time_type, ManifestHandler::ingest_list> ObjectManife
         }
     }
 
+    if (m_objectStreamingMode) {
+        for (auto &item : ingest_items) {
+            // The availability of an object of a segment stream is worked out when its first byte arrives, not kept from an earlier fetch.
+            // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
+            item.availabilityStartTime(std::nullopt).availabilityEndTime(std::nullopt);
+            item.distributionOffset(m_distributionOffset.value_or(std::chrono::milliseconds(0))).cleanUpTime(m_cleanUpTime);
+        }
+    }
+
     ogs_debug("%s", std::format("Return {} items to be fetched at {}", ingest_items.size(), ingest_time).c_str());
 
     return std::make_pair(ingest_time, ingest_items);
@@ -192,7 +204,8 @@ bool ObjectManifestHandler::update(const std::shared_ptr<ObjectStore::Object> &n
             /* object removed from carousel */
             auto &object_store = m_controller->objectStore();
             auto metadata = object_store->findMetadataByURL(old_it->value()->getLocator());
-            if (metadata) {
+            /* An object of a segment stream that has left the list may still be waiting to be sent, and is dropped by the store once it is. */
+            if (metadata && !m_objectStreamingMode) {
                 object_store->removeObject(metadata->objectId());
             }
             m_objectMetadataCache.erase(old_it->value().get());
@@ -256,6 +269,17 @@ void ObjectManifestHandler::startedFetch(const PullObjectIngester::IngestItem &i
 std::string ObjectManifestHandler::nextObjectId()
 {
     return generateUUID();
+}
+
+void ObjectManifestHandler::objectStreamingMode(bool object_streaming_mode, const std::optional<std::chrono::milliseconds> &distribution_offset,
+                                                const std::optional<std::chrono::milliseconds> &clean_up_time)
+{
+    std::lock_guard<decltype(m_objectManifestMutex)::element_type> lock(*m_objectManifestMutex);
+    m_objectStreamingMode = object_streaming_mode;
+    /* The objects of a segment stream are distributed once, as those of a collection are, so keepUpdatedInterval is not acted on (see objectCollectionMode()). */
+    if (object_streaming_mode) m_objectCollectionMode = true;
+    m_distributionOffset = distribution_offset;
+    m_cleanUpTime = clean_up_time;
 }
 
 const ObjectManifest::ObjectsType &ObjectManifestHandler::getObjects() const
@@ -428,9 +452,9 @@ const char *ObjectManifestHandler::manifestHandlerTypeName()
     return type;
 }
 
-static bool g_registered1 = ManifestHandlerFactory::registerManifestHandler("application/3gpp-mbs-object-manifest+json", new ManifestHandlerConstructorClass<ObjectManifestHandler>(), SUITABLE_FOR_CAROUSEL);
-static bool g_registered2 = ManifestHandlerFactory::registerManifestHandler("application/3gpp-mbs-object-manifest+json;version=Rel17", new ManifestHandlerConstructorClass<ObjectManifestHandler>(), SUITABLE_FOR_CAROUSEL);
-static bool g_registered3 = ManifestHandlerFactory::registerManifestHandler("application/3gpp-mbs-object-manifest+json;version=\"Rel17\"", new ManifestHandlerConstructorClass<ObjectManifestHandler>(), SUITABLE_FOR_CAROUSEL);
+static bool g_registered1 = ManifestHandlerFactory::registerManifestHandler("application/3gpp-mbs-object-manifest+json", new ManifestHandlerConstructorClass<ObjectManifestHandler>(), SUITABLE_FOR_CAROUSEL | SUITABLE_FOR_STREAMING);
+static bool g_registered2 = ManifestHandlerFactory::registerManifestHandler("application/3gpp-mbs-object-manifest+json;version=Rel17", new ManifestHandlerConstructorClass<ObjectManifestHandler>(), SUITABLE_FOR_CAROUSEL | SUITABLE_FOR_STREAMING);
+static bool g_registered3 = ManifestHandlerFactory::registerManifestHandler("application/3gpp-mbs-object-manifest+json;version=\"Rel17\"", new ManifestHandlerConstructorClass<ObjectManifestHandler>(), SUITABLE_FOR_CAROUSEL | SUITABLE_FOR_STREAMING);
 
 /* local functions */
 
