@@ -11,10 +11,13 @@
  * program. If this file is missing then the license can be retrieved from
  * https://drive.google.com/file/d/1cinCiA778IErENZ3JN52VFW-1ffHpx7Z/view
  */
+#include <chrono>
 #include <condition_variable>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "common.hh"
 #include "Event.hh"
@@ -98,6 +101,16 @@ public:
         const std::optional<time_type> &availabilityEndTime() const { return m_availabilityEndTime; };
         IngestItem &availabilityEndTime(const std::optional<time_type> &val) { m_availabilityEndTime = val; return *this; };
 
+        /** How long after the reception of the first byte of the object it becomes available to the MBS Client, for an item that has no
+         * availability start time of its own (a presentation manifest that signals none). None leaves the object without a start time.
+         * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
+        const std::optional<std::chrono::milliseconds> &distributionOffset() const { return m_distributionOffset; };
+        IngestItem &distributionOffset(const std::optional<std::chrono::milliseconds> &val) { m_distributionOffset = val; return *this; };
+        /** How long after the reception of the first byte of the object it is no longer available to the MBS Client, for an item that has no
+         * availability end time of its own. None leaves the object without an end time. */
+        const std::optional<std::chrono::milliseconds> &cleanUpTime() const { return m_cleanUpTime; };
+        IngestItem &cleanUpTime(const std::optional<std::chrono::milliseconds> &val) { m_cleanUpTime = val; return *this; };
+
         /** Consecutive failed fetch attempts for this object.
          *
          * Held per item, not per Distribution Session: a session that is ingesting many objects sees
@@ -117,11 +130,21 @@ public:
         std::optional<time_type> m_deadline;
         std::optional<time_type> m_availabilityStartTime;
         std::optional<time_type> m_availabilityEndTime;
+        std::optional<std::chrono::milliseconds> m_distributionOffset;
+        std::optional<std::chrono::milliseconds> m_cleanUpTime;
         unsigned m_fetchFailures;
         bool m_forceRecache;
         bool m_markAsKeepAfterSend;
         bool m_markAsCompressedSend;
     };
+
+    /** The availability start and end time that an object that has been ingested gets: those of its ingest item where it has them, else
+     * the time that its first byte was received plus the distribution offset, and plus the clean-up time, of the item.
+     *
+     * The end time is counted from the first byte as well, and not from the start time.
+     * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
+    static std::pair<std::optional<time_type>, std::optional<time_type>>
+    availabilityTimesAtIngest(const IngestItem &item, const time_type &first_byte_received);
 
     class PullIngestFailedEvent : public ObjectIngester::IngestFailedEvent {
     public:

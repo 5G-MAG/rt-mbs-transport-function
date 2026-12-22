@@ -210,6 +210,16 @@ public:
          * This may be overridden my ManifestHandler specific class configuration.
          */
         std::optional<std::chrono::milliseconds> manifestRepetitionRate = std::nullopt;
+        /** The distribution offset of the segment streaming operating mode (mbstf.manifestHandler.distributionOffset): the time after the
+         * reception of the first byte of an object at which the object is available to the MBS Client, for an object whose availability is not
+         * signalled in a presentation manifest. None is an offset of zero.
+         * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
+        std::optional<std::chrono::milliseconds> distributionOffset = std::nullopt;
+        /** The clean-up time of the segment streaming operating mode (mbstf.manifestHandler.cleanUpTime): the time after the reception of the
+         * first byte of an object at which the object is no longer available, for an object whose availability is not signalled in a
+         * presentation manifest. None gives the object no availability end time.
+         * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
+        std::optional<std::chrono::milliseconds> cleanUpTime = std::nullopt;
     } manifestGlobals; //< ManifestHandler global configuration (can be overridden by ManifestHandler implement specific config)
     // TS 29.500 V19.7.1 cl.5.2.7.2/table 5.2.7.1-1: 413 (Content Too Large) is mandatory for PATCH and POST. No
     // configuration key sets this limit; unset, the 16 million octets that TS 29.501 V19.5.0 cl.6.2 allows a JSON body apply.

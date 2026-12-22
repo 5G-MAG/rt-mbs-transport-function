@@ -200,6 +200,18 @@ sbi:
 # o If this is omitted from the configuration then the manifest is repeated every 5 seconds, the repeat interval of the FDT Instance
 #   of rt-libflute. A value of 0 switches the repetition off.
 #
+# <Segment streaming times>
+#   manifestHandler:
+#      distributionOffset: 2s
+#      cleanUpTime: 5m
+#
+# o An object of a streaming Distribution Session whose availability is not signalled in a presentation manifest (the objects of an HLS
+#   playlist, the objects of an object manifest) is available to the MBS Client from the reception of the first byte of the object at the
+#   MBSTF plus the distributionOffset, and is no longer available from the reception of the first byte plus the cleanUpTime. They give
+#   the File@Expires and the Cache-Control@Expires of the object in the FDT. The format is that of manifestRepetitionRate.
+#   The objects of a DASH MPD have the availability start and end times that the MPD gives them.
+#   Omitting distributionOffset is an offset of zero, and omitting cleanUpTime gives the objects no end of availability.
+#
 # <DASH Manifest Handler streaming options>
 #   dashManifestHandler:
 #     compressMPDOnSend: true

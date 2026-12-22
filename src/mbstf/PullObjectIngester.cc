@@ -48,6 +48,8 @@ PullObjectIngester::IngestItem::IngestItem(const ObjectStore::Metadata &object_m
     ,m_deadline(download_deadline)
     ,m_availabilityStartTime(object_meta.availabilityStartTime())
     ,m_availabilityEndTime(object_meta.availabilityEndTime())
+    ,m_distributionOffset()
+    ,m_cleanUpTime()
     ,m_fetchFailures(0)
     ,m_forceRecache(force_recache)
     ,m_markAsKeepAfterSend(keep_after_send)
@@ -64,6 +66,8 @@ PullObjectIngester::IngestItem::IngestItem(const std::string &object_id, const s
     ,m_deadline(download_deadline)
     ,m_availabilityStartTime(availability_start_time)
     ,m_availabilityEndTime(availability_end_time)
+    ,m_distributionOffset()
+    ,m_cleanUpTime()
     ,m_fetchFailures(0)
     ,m_forceRecache(force_recache)
     ,m_markAsKeepAfterSend(keep_after_send)
@@ -80,6 +84,8 @@ PullObjectIngester::IngestItem::IngestItem(const IngestItem &other)
     ,m_deadline(other.m_deadline)
     ,m_availabilityStartTime(other.m_availabilityStartTime)
     ,m_availabilityEndTime(other.m_availabilityEndTime)
+    ,m_distributionOffset(other.m_distributionOffset)
+    ,m_cleanUpTime(other.m_cleanUpTime)
     ,m_fetchFailures(other.m_fetchFailures)
     ,m_forceRecache(other.m_forceRecache)
     ,m_markAsKeepAfterSend(other.m_markAsKeepAfterSend)
@@ -96,11 +102,31 @@ PullObjectIngester::IngestItem::IngestItem(IngestItem &&other)
     ,m_deadline(std::move(other.m_deadline))
     ,m_availabilityStartTime(std::move(other.m_availabilityStartTime))
     ,m_availabilityEndTime(std::move(other.m_availabilityEndTime))
+    ,m_distributionOffset(std::move(other.m_distributionOffset))
+    ,m_cleanUpTime(std::move(other.m_cleanUpTime))
     ,m_fetchFailures(other.m_fetchFailures)
     ,m_forceRecache(other.m_forceRecache)
     ,m_markAsKeepAfterSend(other.m_markAsKeepAfterSend)
     ,m_markAsCompressedSend(other.m_markAsCompressedSend)
 {
+}
+
+/***** PullObjectIngester static methods *****/
+
+std::pair<std::optional<PullObjectIngester::time_type>, std::optional<PullObjectIngester::time_type>>
+PullObjectIngester::availabilityTimesAtIngest(const IngestItem &item, const time_type &first_byte_received)
+{
+    /* The availability of an object that no presentation manifest dates is worked out from the reception of its first byte.
+       Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
+    std::optional<time_type> start = item.availabilityStartTime();
+    std::optional<time_type> end = item.availabilityEndTime();
+    if (!start && item.distributionOffset()) {
+        start = first_byte_received + std::chrono::duration_cast<time_type::duration>(*item.distributionOffset());
+    }
+    if (!end && item.cleanUpTime()) {
+        end = first_byte_received + std::chrono::duration_cast<time_type::duration>(*item.cleanUpTime());
+    }
+    return std::make_pair(start, end);
 }
 
 /***** PullObjectIngester::PullIngestFailedEvent methods *****/
@@ -318,8 +344,17 @@ void PullObjectIngester::doObjectIngest() {
                 // times to be maintained per object in the object list. They reach the ingester on the
                 // IngestItem and are stored here so ObjectListPackager can set File@Expires and
                 // Cache-Control@Expires from them.
-                metadata.availabilityStartTime(item.availabilityStartTime());
-                metadata.availabilityEndTime(item.availabilityEndTime());
+                const auto response_code_for_times = m_curl->getResponseCode();
+                if (response_code_for_times >= 200 && response_code_for_times <= 299) {
+                    const auto [availability_start, availability_end] =
+                            availabilityTimesAtIngest(item, m_curl->getFirstByteTime().value_or(std::chrono::system_clock::now()));
+                    metadata.availabilityStartTime(availability_start);
+                    metadata.availabilityEndTime(availability_end);
+                } else {
+                    /* an object that is not received again keeps the times it has */
+                    metadata.availabilityStartTime(item.availabilityStartTime());
+                    metadata.availabilityEndTime(item.availabilityEndTime());
+                }
 
                 unsigned long max_age = m_curl->getCacheControlMaxAge();
                 unsigned long current_age = m_curl->getAge();

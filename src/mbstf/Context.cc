@@ -401,6 +401,25 @@ void Context::parseManifestHandlerGlobals(const std::string &pc_key, Open5GSYaml
             } else {
                 throw std::out_of_range(std::format("Bad configuration data type for mbstf.{}.{}: Value is not a duration", pc_key, mhg_key));
             }
+        } else if (mhg_key == "distributionOffset" || mhg_key == "cleanUpTime") {
+            Open5GSYamlIter duration_iter(iter);
+            if (duration_iter.type() != YAML_SCALAR_NODE) {
+                throw std::out_of_range(std::format("Bad configuration data type for mbstf.{}.{}: Value is not a duration", pc_key, mhg_key));
+            }
+            std::chrono::milliseconds duration;
+            try {
+                duration = parseDuration(duration_iter.value());
+            } catch (std::out_of_range &ex) {
+                throw std::out_of_range(std::format("Bad configuration data type for mbstf.{}.{}: {}", pc_key, mhg_key, ex.what()));
+            }
+            if (duration.count() < 0) {
+                throw std::out_of_range(std::format("Bad configuration value for mbstf.{}.{}: The duration is negative", pc_key, mhg_key));
+            }
+            if (mhg_key == "distributionOffset") {
+                manifestGlobals.distributionOffset = duration;
+            } else {
+                manifestGlobals.cleanUpTime = duration;
+            }
         } else {
             ogs_warn("Unknown configuration key mbstf.%s.%s", pc_key.c_str(), mhg_key.c_str());
         }

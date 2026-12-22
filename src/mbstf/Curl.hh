@@ -46,6 +46,8 @@ public:
     unsigned long getCacheControlMaxAge() const;
     unsigned long getAge() const;
     int getResponseCode() const;
+    /** When the first byte of the response of the last request was received, if it was. */
+    const std::optional<date_time_type> &getFirstByteTime() const { return m_firstByteTime; };
 
     void abortFetch();
 
@@ -71,6 +73,7 @@ private:
     std::string m_contentType;
     date_time_type m_lastModified;
     std::string m_effectiveUrl;
+    std::optional<date_time_type> m_firstByteTime;
     std::string m_userAgent;
     std::string m_protocol;
     int m_statusCode;

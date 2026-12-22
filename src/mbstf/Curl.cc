@@ -156,7 +156,16 @@ long Curl::__get(const std::string& url, std::chrono::milliseconds timeout, cons
         m_protocol.clear();
         m_permanentRedirectUrl.clear();
 
+        m_firstByteTime.reset();
+        const auto request_start = date_time_type::clock::now();
         CURLcode res = curl_easy_perform(m_curl);
+        if (res == CURLE_OK) {
+            /* the time from the start of the request to the first byte received, which the redirects that were followed are part of */
+            curl_off_t start_transfer_us = 0;
+            if (curl_easy_getinfo(m_curl, CURLINFO_STARTTRANSFER_TIME_T, &start_transfer_us) == CURLE_OK) {
+                m_firstByteTime = request_start + std::chrono::duration_cast<date_time_type::duration>(std::chrono::microseconds(start_transfer_us));
+            }
+        }
 
         if (hdrs_list) {
             curl_slist_free_all(hdrs_list);
