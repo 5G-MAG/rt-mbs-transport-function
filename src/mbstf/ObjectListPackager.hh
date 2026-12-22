@@ -137,6 +137,19 @@ public:
     bool add(const PackageItem &item);
     bool add(PackageItem &&item);
 
+    /** The least time that the sending of an object takes at the rate limit of the Distribution Session, with the repair symbols of the AL-FEC
+     *  that is configured counted (the headers of the packets are not).
+     *
+     * @param object_octets The size of the object.
+     * @param rate_limit_kbps The rate limit of the Distribution Session, in kilobits per second; zero is no limit.
+     * @param fec_repair_percent The repair symbols that are sent with the source symbols, as a percentage of them; zero is no AL-FEC.
+     */
+    static std::chrono::milliseconds transmissionTime(size_t object_octets, uint32_t rate_limit_kbps, uint32_t fec_repair_percent);
+
+    /** Whether the last packet of an object that starts to be sent at a time is sent by the availability start time of the object. */
+    static bool canBeDeliveredByAvailabilityStart(const time_type &start_of_transmission, size_t object_octets, uint32_t rate_limit_kbps,
+                                                  uint32_t fec_repair_percent, const time_type &availability_start_time);
+
     bool updateFluteInfo(const SsmPort &ssm_port, uint32_t rateLimit, const std::optional<std::string> &tunnel_address,
                          in_port_t tunnel_port);
 
@@ -156,6 +169,7 @@ private:
     std::list<PackageItem> m_packageItems;
     std::optional<boost::asio::ip::udp::endpoint> m_tunnelEndpoint;
     std::shared_ptr<ObjectStore::Object> m_currentObject;
+    uint32_t m_fecRepairPercent = 0; ///< the repair symbols that the Transmitter sends with the source symbols of an object, as a percentage
 };
 
 MBSTF_NAMESPACE_STOP

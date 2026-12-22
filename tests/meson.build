@@ -173,3 +173,8 @@ test('test_streaming_object_manifest',
 test('test_hls_entry_point',
     executable('testHlsEntryPoint', 'test_1dc7d89cc553_d65b7c8a4d9e_hls_entry_point.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Segment streaming operating mode: an object that cannot reach the client by its availability start time is reported, see the test's own file comment.
+test('test_availability_start_delivery',
+    executable('testAvailabilityStartDelivery', 'test_37ae5c4c16e8_availability_start_delivery.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')

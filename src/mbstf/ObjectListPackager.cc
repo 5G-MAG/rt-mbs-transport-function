@@ -12,6 +12,7 @@
  */
 
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <iostream>
 #include <list>
@@ -233,6 +234,7 @@ void ObjectListPackager::doObjectPackage() {
                Uncaught on this worker thread, that ended the process. Reported like the FEC rejection
                above, so the Distribution Session is marked INACTIVE, and the worker stops. */
             try {
+            m_fecRepairPercent = content_fec_oti ? fec_redundancy_level : 0;
             m_transmitter.reset(new LibFlute::Transmitter(
                     ssm_port.destinationAddress(),
                     static_cast<short>(ssm_port.port()),
@@ -373,6 +375,16 @@ void ObjectListPackager::doObjectPackage() {
                 file_desc->set_etag(entity_tag.value());
             }
 
+            // The sending cannot be sped up, so an object that cannot reach the client by its availability start time is reported.
+            // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
+            const auto &availability_start = metadata.availabilityStartTime();
+            const bool sent_before = metadata.lastSent().time_since_epoch().count() != 0; /* a repeat of an object is not late for its first availability */
+            if (availability_start && !sent_before && !canBeDeliveredByAvailabilityStart(now, objData.size(), rateLimit(), m_fecRepairPercent, *availability_start)) {
+                ogs_warn("The object %s (%zu octets) cannot be sent at %u kbit/s by its availability start time, which is %lld ms away: raise the bit rate or the distribution offset",
+                         location.c_str(), objData.size(), rateLimit(),
+                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(*availability_start - now).count()));
+            }
+
             m_queuedToi = m_transmitter->send(file_desc);
         }
     }
@@ -395,6 +407,20 @@ void ObjectListPackager::doObjectPackage() {
     }
 
     m_io.run_one();
+}
+
+std::chrono::milliseconds ObjectListPackager::transmissionTime(size_t object_octets, uint32_t rate_limit_kbps, uint32_t fec_repair_percent)
+{
+    if (rate_limit_kbps == 0) return std::chrono::milliseconds(0);
+    const double bits = static_cast<double>(object_octets) * 8.0 * (1.0 + static_cast<double>(fec_repair_percent) / 100.0);
+    return std::chrono::milliseconds(static_cast<long long>(std::ceil(bits / static_cast<double>(rate_limit_kbps))));
+}
+
+bool ObjectListPackager::canBeDeliveredByAvailabilityStart(const time_type &start_of_transmission, size_t object_octets, uint32_t rate_limit_kbps,
+                                                           uint32_t fec_repair_percent, const time_type &availability_start_time)
+{
+    return start_of_transmission + std::chrono::duration_cast<time_type::duration>(transmissionTime(object_octets, rate_limit_kbps, fec_repair_percent))
+                <= availability_start_time;
 }
 
 std::optional<std::chrono::milliseconds> ObjectListPackager::minimumObjectExpiry() const
