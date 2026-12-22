@@ -225,6 +225,20 @@ sbi:
 #   update period is greater than the repetition period then the MPD will be repeated at the given interval until the update
 #   period elapses, at which point the MPD will be refetched and sent.
 #
+# <HLS Manifest Handler streaming options>
+#   hlsManifestHandler:
+#     playlistRepetitionRate: 2500ms
+#
+# o An HLS playlist (a master playlist or a media playlist, media type application/vnd.apple.mpegurl or one of its older spellings) may
+#   be the Application Service Entry Point of a Distribution Session in the OBJECT_STREAMING operating mode. The media playlists, the
+#   media initialisation sections (EXT-X-MAP) and the session data that it refers to are sent in the session and sent again at the
+#   playlistRepetitionRate, which overrides the global MBSTF streaming manifestRepetitionRate option and takes the same format. A live
+#   media playlist is fetched again about once per target duration (or sooner when the repetition rate is shorter) to find the media
+#   segments that it has added. The media segments are sent once each. The keys of encrypted content (EXT-X-KEY) are not sent, and the
+#   partial segments of Low-Latency HLS are not sent separately: a segment is sent whole once the playlist lists it.
+#   As HLS gives no availability times, the objects are dated with the distributionOffset and cleanUpTime options above, the cleanUpTime
+#   applying to the media segments only.
+#
 # <Path MTU>
 #   pathMtu: 1500
 #

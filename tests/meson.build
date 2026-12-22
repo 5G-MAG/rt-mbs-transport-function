@@ -168,3 +168,8 @@ test('test_streaming_availability_times',
 test('test_streaming_object_manifest',
     executable('testStreamingObjectManifest', 'test_f2807d7aa7d1_streaming_object_manifest.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep, dependency('libmicrohttpd', required: true), dependency('libcurl', required: true)])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Segment streaming operating mode: an HLS playlist as the Application Service Entry Point, see the test's own file comment.
+test('test_hls_entry_point',
+    executable('testHlsEntryPoint', 'test_1dc7d89cc553_d65b7c8a4d9e_hls_entry_point.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')

@@ -31,6 +31,7 @@
 #include "Event.hh"
 #include "App.hh"
 #include "Context.hh"
+#include "HLSManifestHandler.hh"
 #include "ManifestHandlerFactory.hh"
 #include "ObjectController.hh"
 #include "ObjectListPackager.hh"
@@ -128,12 +129,14 @@ bool ObjectStreamingController::includeManifest()
 
 void ObjectStreamingController::configureManifestHandler(ManifestHandler &manifest_handler)
 {
-    // The objects of a segment stream whose manifest does not date them (an explicit object manifest) are dated from their first byte, with the configured times.
+    // The objects of a segment stream whose manifest does not date them (an explicit object manifest, HLS) are dated from their first byte, with the configured times.
     // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
     auto *object_manifest_hndlr = dynamic_cast<ObjectManifestHandler*>(&manifest_handler);
-    if (!object_manifest_hndlr) return;
+    auto *hls_hndlr = dynamic_cast<HLSManifestHandler*>(&manifest_handler);
+    if (!object_manifest_hndlr && !hls_hndlr) return;
     const auto times = streamingTimes();
-    object_manifest_hndlr->objectStreamingMode(true, times.first, times.second);
+    if (object_manifest_hndlr) object_manifest_hndlr->objectStreamingMode(true, times.first, times.second);
+    if (hls_hndlr) hls_hndlr->streamingTimes(times.first, times.second);
 }
 
 std::pair<std::optional<std::chrono::milliseconds>, std::optional<std::chrono::milliseconds> > ObjectStreamingController::streamingTimes() const
@@ -153,7 +156,13 @@ bool ObjectStreamingController::checkObjectActiveInManifest(const std::shared_pt
 void ObjectStreamingController::finishRequestInManifestHandler(const std::shared_ptr<ObjectStore::Object> &object)
 {
     auto object_manifest_hndlr = std::dynamic_pointer_cast<ObjectManifestHandler>(manifestHandler());
-    if (object_manifest_hndlr) object_manifest_hndlr->finishRequest(object->second.getOriginalUrl());
+    if (object_manifest_hndlr) {
+        object_manifest_hndlr->finishRequest(object->second.getOriginalUrl());
+        return;
+    }
+    /* a handler that reads the objects it fetches, such as the media playlists of HLS, is given them */
+    auto handler = manifestHandler();
+    if (handler) handler->objectIngested(object);
 }
 
 void ObjectStreamingController::sendToPackager(const std::shared_ptr<ObjectStore::Object> &object)
