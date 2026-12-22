@@ -238,6 +238,13 @@ public:
             m_cacheExpires = cacheExpires;
             return *this;
         };
+        /** Whether the origin gave the cache lifetime in cacheExpires(), as a Cache-Control max-age, or the MBSTF assumed one for it.
+         *
+         * An object that the origin sent no max-age for is stored with a cache lifetime of cacheExpiry() seconds, which is not
+         * cache control metadata of the origin. Set where the HTTP response of the object is read; false until then.
+         */
+        bool originCacheControl() const { std::lock_guard<std::recursive_mutex> guard(m_mutex); return m_originCacheControl; };
+        Metadata &originCacheControl(bool origin_cache_control) { std::lock_guard<std::recursive_mutex> guard(m_mutex); m_originCacheControl = origin_cache_control; return *this; };
         static int cacheExpiry()  {return CACHE_EXPIRES;};
         static int cacheExpiryInterval()  {return CHECK_EXPIRY_INTERVAL;};
 
@@ -322,6 +329,7 @@ public:
         std::optional<std::string> m_objDistributionBaseUrl;
         std::optional<std::string> m_entityTag;
         std::optional<datetime_type> m_cacheExpires;
+        bool m_originCacheControl;
         std::optional<datetime_type> m_availabilityStartTime;
         std::optional<datetime_type> m_availabilityEndTime;
         datetime_type m_receivedTime;

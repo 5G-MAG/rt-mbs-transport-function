@@ -5,29 +5,43 @@
  ******************************************************************************/
 
 /* Covers what ObjectManifestHandler::finishRequest() leaves scheduled for an object of the object manifest once the
- * object has been fetched: whether the MBSTF fetches it again to check for updates at its origin, as nextIngestItems()
- * reports it. The same rule is on the cards of the 5G-MAG project boards as case 8407a1c8d815 (ProjectTrackers #279,
- * keepUpdatedInterval of the object manifest) and case 764a7210f09c (ProjectTrackers #350, Update period of the
- * baseline parameters of the object manifest).
+ * object has been fetched: whether the MBSTF fetches it again to check for updates at its origin, and when, as
+ * nextIngestItems() reports it. The same rules are on the cards of the 5G-MAG project boards as case 8407a1c8d815
+ * (ProjectTrackers #279, keepUpdatedInterval of the object manifest) and case 764a7210f09c (ProjectTrackers #350,
+ * Update period of the baseline parameters of the object manifest).
  */
 
+#include <microhttpd.h>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <list>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
+
+#include "ogs-core.h"
 
 #include "common.hh"
 #include "ObjectController.hh"
 #include "ObjectManifestHandler.hh"
 #include "ObjectStore.hh"
+#include "PullObjectIngester.hh"
 
 using namespace com::fiveg_mag::ref_tools::mbstf;
 using std::chrono::seconds;
 
 static int g_pass = 0;
 static int g_fail = 0;
+static std::string g_origin;   ///< the URL of the local server that stands in for the origin, without a path
 
 static void check(bool ok, const std::string &what)
 {
@@ -70,10 +84,10 @@ private:
 
 static const char *const LOCATOR = "http://origin.example/media/a.bin";
 
-/* An object manifest of the one object at LOCATOR, with the keepUpdatedInterval given or without one. */
-static std::shared_ptr<ObjectStore::Object> manifestOf(const std::optional<int> &keep_updated_interval)
+/* An object manifest of the one object at the locator given, with the keepUpdatedInterval given or without one. */
+static std::shared_ptr<ObjectStore::Object> manifestOf(const std::optional<int> &keep_updated_interval, const std::string &locator = LOCATOR)
 {
-    std::string json = std::string("{\"objects\":[{\"locator\":\"") + LOCATOR + "\"";
+    std::string json = std::string("{\"objects\":[{\"locator\":\"") + locator + "\"";
     if (keep_updated_interval) json += ",\"keepUpdatedInterval\":" + std::to_string(keep_updated_interval.value());
     json += "}]}";
     ObjectStore::ObjectData data(json.begin(), json.end());
@@ -83,11 +97,12 @@ static std::shared_ptr<ObjectStore::Object> manifestOf(const std::optional<int> 
     return std::make_shared<ObjectStore::Object>(std::move(data), std::move(metadata));
 }
 
-/* The object at LOCATOR is fetched, with the HTTP cache lifetime given (as PullObjectIngester stores it when the origin
- * sends no max-age, that is ObjectStore::Metadata::cacheExpiry() seconds), and the handler is told the request is finished.
- * Returns when the handler would fetch the object next, if it would fetch it again at all. */
-static std::optional<std::chrono::system_clock::time_point>
-nextFetchAfterFetching(const std::optional<int> &keep_updated_interval, seconds cache_lifetime)
+/* The object at LOCATOR is fetched, with the HTTP cache lifetime given (when the origin sent no max-age, PullObjectIngester stores
+ * the object with ObjectStore::Metadata::cacheExpiry() seconds and not as cache control of the origin), and the handler is told the
+ * request is finished. Returns in how many seconds after the fetch the handler would fetch the object next, if it would fetch it
+ * again at all. */
+static std::optional<double>
+nextFetchAfterFetching(const std::optional<int> &keep_updated_interval, seconds cache_lifetime, bool origin_cache_control)
 {
     StoreOnlyController controller;
     ObjectManifestHandler handler(manifestOf(keep_updated_interval), &controller, true);
@@ -96,13 +111,72 @@ nextFetchAfterFetching(const std::optional<int> &keep_updated_interval, seconds 
     ObjectStore::ObjectData data(100, 'x');
     ObjectStore::Metadata metadata("object", "application/octet-stream", LOCATOR, LOCATOR, LOCATOR, fetched,
                                    std::nullopt, std::nullopt, fetched + cache_lifetime);
+    metadata.originCacheControl(origin_cache_control);
     controller.objectStore()->addObject("object", std::move(data), std::move(metadata), true);
 
     handler.finishRequest(LOCATOR);
 
     auto next = handler.nextIngestItems();
     if (next.second.empty()) return std::nullopt;
-    return next.first;
+    return std::chrono::duration<double>(next.first - fetched).count();
+}
+
+/* Whether a time in seconds after the fetch is the one expected: a manifest handler counts a keepUpdatedInterval from when it was made, a little before the fetch. */
+static bool isAbout(const std::optional<double> &after_fetch, double expected)
+{
+    return after_fetch && std::abs(after_fetch.value() - expected) < 5.0;
+}
+
+/* A local HTTP server stands in for the origin of the objects: the path /cached is sent with a max-age of an hour, any other path
+ * without cache control. */
+static MHD_Result originHandler(void *, struct MHD_Connection *connection, const char *url, const char *, const char *, const char *, size_t *, void **)
+{
+    static const char body[] = "object data";
+    struct MHD_Response *response = MHD_create_response_from_buffer(sizeof(body) - 1, const_cast<char *>(body), MHD_RESPMEM_PERSISTENT);
+    MHD_add_response_header(response, "Content-Type", "application/octet-stream");
+    if (std::string(url) == "/cached") MHD_add_response_header(response, "Cache-Control", "max-age=3600, public");
+    const MHD_Result result = MHD_queue_response(connection, 200, response);
+    MHD_destroy_response(response);
+    return result;
+}
+
+static struct MHD_Daemon *startOrigin(unsigned short first, unsigned short &port)
+{
+    for (unsigned short candidate = first; candidate < first + 100; candidate++) {
+        struct sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(candidate);
+        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        struct MHD_Daemon *daemon = MHD_start_daemon(MHD_USE_SELECT_INTERNALLY, candidate, nullptr, nullptr, originHandler, nullptr,
+                                                     MHD_OPTION_SOCK_ADDR, reinterpret_cast<const struct sockaddr *>(&addr), MHD_OPTION_END);
+        if (daemon) { port = candidate; return daemon; }
+    }
+    port = 0;
+    return nullptr;
+}
+
+struct Pulled {
+    bool stored;                  ///< the object arrived in the object store
+    std::optional<double> next;   ///< in how many seconds after the start the handler would fetch the object next, if it would fetch it again at all
+};
+
+/* The object at the origin is pulled by a PullObjectIngester, as the MBSTF pulls it, and the handler is told the request is finished. */
+static Pulled pull(const std::string &locator, const std::optional<int> &keep_updated_interval)
+{
+    StoreOnlyController controller;
+    ObjectManifestHandler handler(manifestOf(keep_updated_interval, locator), &controller, true);
+    const auto start = std::chrono::system_clock::now();
+
+    PullObjectIngester ingester(controller.objectStore(), controller, std::list<PullObjectIngester::IngestItem>{
+                                PullObjectIngester::IngestItem("object", locator, locator)});
+    for (int i = 0; i < 100 && !controller.objectStore()->tryGetMetadata("object"); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (!controller.objectStore()->tryGetMetadata("object")) return Pulled{false, std::nullopt};
+
+    handler.finishRequest(locator);
+
+    auto next = handler.nextIngestItems();
+    if (next.second.empty()) return Pulled{true, std::nullopt};
+    return Pulled{true, std::chrono::duration<double>(next.first - start).count()};
 }
 
 /* Case 8407a1c8d815 (ProjectTrackers #279) and case 764a7210f09c (ProjectTrackers #350):
@@ -120,7 +194,7 @@ static void case_8407a1c8d815_764a7210f09c_an_object_without_keepUpdatedInterval
     check(!ObjectManifestHandler::nextUpdateCheck(std::nullopt, last_check, last_check + seconds(ObjectStore::Metadata::cacheExpiry())),
           "an object with the default cache lifetime, without keepUpdatedInterval, has no next check");
     check(!ObjectManifestHandler::nextUpdateCheck(std::nullopt, last_check, last_check + seconds(3600)),
-          "an object with a cache lifetime of an hour, without keepUpdatedInterval, has no next check");
+          "an object with a cache lifetime of an hour from its origin, without keepUpdatedInterval, has no next check");
     auto with_interval = ObjectManifestHandler::nextUpdateCheck(7200, last_check, std::nullopt);
     check(with_interval && with_interval.value() == last_check + seconds(7200),
           "an object that is not stored is checked again after its keepUpdatedInterval");
@@ -129,16 +203,69 @@ static void case_8407a1c8d815_764a7210f09c_an_object_without_keepUpdatedInterval
           "an object with a keepUpdatedInterval is checked again by the end of it");
 
     /* what finishRequest() leaves scheduled */
-    auto after_default_lifetime = nextFetchAfterFetching(std::nullopt, seconds(ObjectStore::Metadata::cacheExpiry()));
+    auto after_default_lifetime = nextFetchAfterFetching(std::nullopt, seconds(ObjectStore::Metadata::cacheExpiry()), false);
     check(!after_default_lifetime, "an object without keepUpdatedInterval, whose origin gave it no cache lifetime, is not fetched again");
 
-    auto after_max_age = nextFetchAfterFetching(std::nullopt, seconds(3600));
-    check(!after_max_age, "an object without keepUpdatedInterval, whose origin gave it a cache lifetime of an hour, is not fetched again");
+    auto after_max_age = nextFetchAfterFetching(std::nullopt, seconds(3600), true);
+    check(!after_max_age, "an object without keepUpdatedInterval, whose origin gave it a max-age of an hour, is not fetched again");
+
+    /* an object pulled from an origin */
+    const auto pulled = pull(g_origin + "/cached", std::nullopt);
+    check(pulled.stored && !pulled.next, "an object without keepUpdatedInterval, pulled from an origin that sends a max-age of an hour, is not fetched again");
+    const auto pulled_plain = pull(g_origin + "/plain", std::nullopt);
+    check(pulled_plain.stored && !pulled_plain.next, "an object without keepUpdatedInterval, pulled from an origin that sends no cache control, is not fetched again");
+}
+
+/* Case 8407a1c8d815 (ProjectTrackers #279) and case 764a7210f09c (ProjectTrackers #350):
+ *
+ * TS 26.517 V19.3.0 Table 6.1.2-1: "In case of conflicting information, the MBSTF should give precedence in determining the update interval to the HTTP cache control metadata included in the HTTP response from the object origin."
+ *
+ * TS 26.502 V19.6.0 Table 4.5.10-1: "In case of conflicting information, cache control metadata provided by the object origin should take precedence over this parameter."
+ */
+static void case_8407a1c8d815_764a7210f09c_cache_control_of_the_origin_takes_precedence_over_keepUpdatedInterval()
+{
+    /* the decision itself */
+    const auto last_check = std::chrono::system_clock::time_point(seconds(1700000000));
+    auto longer_cache = ObjectManifestHandler::nextUpdateCheck(60, last_check, last_check + seconds(3600));
+    check(longer_cache && longer_cache.value() == last_check + seconds(3600),
+          "an object whose origin gave a cache lifetime of an hour is checked again after it, not after a keepUpdatedInterval of a minute");
+    auto shorter_cache = ObjectManifestHandler::nextUpdateCheck(3600, last_check, last_check + seconds(60));
+    check(shorter_cache && shorter_cache.value() == last_check + seconds(60),
+          "an object whose origin gave a cache lifetime of a minute is checked again after it, not after a keepUpdatedInterval of an hour");
+    auto no_cache_control = ObjectManifestHandler::nextUpdateCheck(3600, last_check, std::nullopt);
+    check(no_cache_control && no_cache_control.value() == last_check + seconds(3600),
+          "an object whose origin gave no cache control is checked again after its keepUpdatedInterval");
+
+    /* what finishRequest() leaves scheduled */
+    check(isAbout(nextFetchAfterFetching(60, seconds(3600), true), 3600),
+          "a fetched object with a keepUpdatedInterval of a minute and a max-age of an hour from its origin is fetched again after the hour");
+    check(isAbout(nextFetchAfterFetching(3600, seconds(60), true), 60),
+          "a fetched object with a keepUpdatedInterval of an hour and a max-age of a minute from its origin is fetched again after the minute");
+    check(isAbout(nextFetchAfterFetching(3600, seconds(ObjectStore::Metadata::cacheExpiry()), false), 3600),
+          "a fetched object with a keepUpdatedInterval of an hour and no max-age from its origin is fetched again after the hour, not after the cache lifetime assumed for it");
+
+    /* an object pulled from an origin */
+    const auto pulled_cached = pull(g_origin + "/cached", 60);
+    check(pulled_cached.stored && isAbout(pulled_cached.next, 3600),
+          "an object pulled from an origin that sends a max-age of an hour, with a keepUpdatedInterval of a minute, is fetched again after the hour");
+    const auto pulled_plain = pull(g_origin + "/plain", 3600);
+    check(pulled_plain.stored && isAbout(pulled_plain.next, 3600),
+          "an object pulled from an origin that sends no cache control, with a keepUpdatedInterval of an hour, is fetched again after the hour");
 }
 
 int main(int argc, char *argv[])
 {
+    ogs_core_initialize(); // the log that Curl writes to, under the domain that App::App() makes
+    initialise_logging();
+    unsigned short origin_port = 0;
+    struct MHD_Daemon *origin = startOrigin(32000 + static_cast<unsigned short>(::getpid() % 2000), origin_port);
+    check(origin != nullptr, "an HTTP server for the origin starts on the loopback address");
+    g_origin = "http://127.0.0.1:" + std::to_string(origin_port);
+
     case_8407a1c8d815_764a7210f09c_an_object_without_keepUpdatedInterval_is_not_checked_again();
+    case_8407a1c8d815_764a7210f09c_cache_control_of_the_origin_takes_precedence_over_keepUpdatedInterval();
+
+    if (origin) MHD_stop_daemon(origin);
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

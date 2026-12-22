@@ -324,6 +324,7 @@ void PullObjectIngester::doObjectIngest() {
                 unsigned long max_age = m_curl->getCacheControlMaxAge();
                 unsigned long current_age = m_curl->getAge();
                 metadata.cacheExpires(max_age ? std::chrono::system_clock::now() + std::chrono::seconds(max_age) - std::chrono::seconds(current_age) : std::chrono::system_clock::now() + std::chrono::seconds(ObjectStore::Metadata::cacheExpiry()));
+                metadata.originCacheControl(max_age != 0);
                 const std::string& etag = m_curl->getEtag();
                 if (!etag.empty()) {
                     metadata.entityTag(etag);

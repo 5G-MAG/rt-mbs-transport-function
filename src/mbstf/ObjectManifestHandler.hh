@@ -80,11 +80,12 @@ public:
      *
      * @param keep_updated_interval The keepUpdatedInterval of the object in the object manifest, in seconds, if it has one.
      * @param last_check When the object was last fetched, or scheduled to be.
-     * @param cache_expires When the HTTP cache lifetime of the object in the object store ends, if it is stored.
+     * @param origin_cache_expires When the HTTP cache lifetime that the origin gave the object in the object store ends,
+     *                             if the object is stored and the origin gave one.
      */
     static std::optional<datetime_type> nextUpdateCheck(const std::optional<int32_t> &keep_updated_interval,
                                                         const datetime_type &last_check,
-                                                        const std::optional<datetime_type> &cache_expires);
+                                                        const std::optional<datetime_type> &origin_cache_expires);
 
     static bool parseConfiguration(const std::string &section_name, Open5GSYamlIter &iter) { return false; };
     static void tidyConfiguration() {};

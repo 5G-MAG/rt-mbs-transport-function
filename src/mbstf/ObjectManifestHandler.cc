@@ -316,15 +316,17 @@ bool ObjectManifestHandler::isObjectURLActive(const std::string &url) const
 
 std::optional<ObjectManifestHandler::datetime_type>
 ObjectManifestHandler::nextUpdateCheck(const std::optional<int32_t> &keep_updated_interval, const datetime_type &last_check,
-                                       const std::optional<datetime_type> &cache_expires)
+                                       const std::optional<datetime_type> &origin_cache_expires)
 {
     // An object whose manifest entry has no keepUpdatedInterval is not fetched again to check it for updates, whatever its HTTP cache lifetime.
     // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
     if (!keep_updated_interval) return std::nullopt;
 
-    auto next_check = last_check + std::chrono::seconds(keep_updated_interval.value());
-    if (cache_expires && cache_expires.value() < next_check) next_check = cache_expires.value();
-    return next_check;
+    // Where the origin gave cache control, that and not the keepUpdatedInterval of the manifest says when the object is checked next.
+    // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
+    if (origin_cache_expires) return origin_cache_expires;
+
+    return last_check + std::chrono::seconds(keep_updated_interval.value());
 }
 
 void ObjectManifestHandler::finishRequest(const std::string &url)
@@ -340,11 +342,11 @@ void ObjectManifestHandler::finishRequest(const std::string &url)
                 obj_meta_it->second.beenRequested = false;
                 auto obj_metadata_ptr = object_store->findMetadataByURL(obj_locator);
                 auto &keep_updated_interval = obj.value()->getKeepUpdatedInterval();
-                /* if we have the object then its cache expiry is known */
-                std::optional<datetime_type> cache_expires;
-                if (obj_metadata_ptr) cache_expires = obj_metadata_ptr->cacheExpires();
+                /* if we have the object, and its origin gave cache control, then the cache expiry that the origin gave is known */
+                std::optional<datetime_type> origin_cache_expires;
+                if (obj_metadata_ptr && obj_metadata_ptr->originCacheControl()) origin_cache_expires = obj_metadata_ptr->cacheExpires();
                 std::optional<datetime_type> next_fetch_time =
-                        nextUpdateCheck(keep_updated_interval, obj_meta_it->second.nextFetchTime, cache_expires);
+                        nextUpdateCheck(keep_updated_interval, obj_meta_it->second.nextFetchTime, origin_cache_expires);
 
                 if (next_fetch_time) {
                     obj_meta_it->second.nextFetchTime = next_fetch_time.value();
