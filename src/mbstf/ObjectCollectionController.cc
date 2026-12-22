@@ -137,6 +137,11 @@ void ObjectCollectionController::manifestUpdated()
 
 void ObjectCollectionController::manifestHandlerCreated()
 {
+    // The handler is told that the keepUpdatedInterval of the objects in the manifest is not to be acted on in this operating mode.
+    // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
+    auto object_manifest_hndlr = std::dynamic_pointer_cast<ObjectManifestHandler>(manifestHandler());
+    if (object_manifest_hndlr) object_manifest_hndlr->objectCollectionMode(true);
+
     populateFromManifest();
 }
 

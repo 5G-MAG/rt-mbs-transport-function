@@ -65,6 +65,7 @@ ObjectManifestHandler::ObjectManifestHandler(const std::shared_ptr<ObjectStore::
     ,m_objectMetadataCache()
     ,m_manifestFile(object)
     ,m_refreshManifest(false)
+    ,m_objectCollectionMode(false)
 {
     std::lock_guard<decltype(m_objectManifestMutex)::element_type> lock(*m_objectManifestMutex);
     auto now = datetime_type::clock::now();
@@ -329,6 +330,12 @@ ObjectManifestHandler::nextUpdateCheck(const std::optional<int32_t> &keep_update
     return last_check + std::chrono::seconds(keep_updated_interval.value());
 }
 
+void ObjectManifestHandler::objectCollectionMode(bool object_collection_mode)
+{
+    std::lock_guard<decltype(m_objectManifestMutex)::element_type> lock(*m_objectManifestMutex);
+    m_objectCollectionMode = object_collection_mode;
+}
+
 void ObjectManifestHandler::finishRequest(const std::string &url)
 {
     std::lock_guard<decltype(m_objectManifestMutex)::element_type> lock(*m_objectManifestMutex);
@@ -341,7 +348,7 @@ void ObjectManifestHandler::finishRequest(const std::string &url)
             if (obj_meta_it != m_objectMetadataCache.end()) {
                 obj_meta_it->second.beenRequested = false;
                 auto obj_metadata_ptr = object_store->findMetadataByURL(obj_locator);
-                auto &keep_updated_interval = obj.value()->getKeepUpdatedInterval();
+                auto keep_updated_interval = keepUpdatedInterval(*obj.value());
                 /* if we have the object, and its origin gave cache control, then the cache expiry that the origin gave is known */
                 std::optional<datetime_type> origin_cache_expires;
                 if (obj_metadata_ptr && obj_metadata_ptr->originCacheControl()) origin_cache_expires = obj_metadata_ptr->cacheExpires();
@@ -362,6 +369,15 @@ void ObjectManifestHandler::finishRequest(const std::string &url)
 }
 
 /* private: */
+
+std::optional<int32_t> ObjectManifestHandler::keepUpdatedInterval(const Object &object) const
+{
+    // The objects of an Object Collection are distributed only once, so their keepUpdatedInterval is not acted on.
+    // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
+    if (m_objectCollectionMode) return std::nullopt;
+
+    return object.getKeepUpdatedInterval();
+}
 
 std::string ObjectManifestHandler::generateUUID() {
     uuid_t uuid;
