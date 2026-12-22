@@ -42,6 +42,11 @@ test('test_manifest_repetition_default',
     executable('testManifestRepetitionDefault', 'test_7dc5f779ed32_manifest_repetition_default.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
 
+# DistributionSessionSubscription::newStatusNotifyRequest(): the 3gpp-Sbi-Callback header of a status notification, see the test's own file comment.
+test('test_status_notify_callback_header',
+    executable('testStatusNotifyCallbackHeader', 'test_b0fd40ee24e8_96c98403eb43_status_notify_callback_header.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
 test('test_push_object_ingester',
     executable('testPushObjectIngester', 'test_PushObjectIngester.cc', test_source_push_object_ingester, install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 600, protocol: 'exitcode')

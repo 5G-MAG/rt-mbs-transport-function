@@ -375,10 +375,7 @@ void DistributionSessionSubscription::sendFinalNotifications() const
     status_notify_req_data->setReportList(report_list);
     std::string body(status_notify_req_data->toJSON(true).serialise());
     ogs_debug("DistributionSessionSubscription[%p]: sending: %s", this, body.c_str());
-    static const std::string post_method(OGS_SBI_HTTP_METHOD_POST);
-    static const std::string api_version(std::format("{}/{}", StatusNotifyReqData::apiName, StatusNotifyReqData::apiVersion));
-    std::shared_ptr<Open5GSSBIRequest> request(new Open5GSSBIRequest(post_method, notify_uri.value(), api_version,
-                                               body, OGS_SBI_CONTENT_JSON_TYPE));
+    std::shared_ptr<Open5GSSBIRequest> request(newStatusNotifyRequest(notify_uri.value(), body));
     if (!s_finalNotifications) s_finalNotifications = new FinalNotifications;
     std::unique_ptr<Open5GSSBIClient> client(new Open5GSSBIClient(notify_uri.value()));
     /* No subscription: nothing is left to account the answer to, and a refusal or redirect is not followed. */
@@ -386,6 +383,22 @@ void DistributionSessionSubscription::sendFinalNotifications() const
     Open5GSSBIClient &client_ref = *client;
     (*s_finalNotifications)[data] = std::move(client);
     client_ref.sendRequest(__notify_client_cb, request, data);
+}
+
+const char *DistributionSessionSubscription::callbackType()
+{
+    return "Nmbstf_DistSession_statusNotification";
+}
+
+std::shared_ptr<Open5GSSBIRequest> DistributionSessionSubscription::newStatusNotifyRequest(const std::string &uri, const std::string &body)
+{
+    static const std::string post_method(OGS_SBI_HTTP_METHOD_POST);
+    static const std::string api_version(std::format("{}/{}", StatusNotifyReqData::apiName, StatusNotifyReqData::apiVersion));
+    std::shared_ptr<Open5GSSBIRequest> request(new Open5GSSBIRequest(post_method, uri, api_version, body, OGS_SBI_CONTENT_JSON_TYPE));
+    // The notification says what kind of callback it is: the receiver may be reached through an SCP or a SEPP, and tells it from other notifications by this.
+    // Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.3.2.1 and annex B.
+    ogs_sbi_header_set(request->ogsSBIRequest()->http.headers, "3gpp-Sbi-Callback", callbackType());
+    return request;
 }
 
 bool DistributionSessionSubscription::discardFinalNotificationResponse(const Open5GSEvent &event)
@@ -438,10 +451,7 @@ void DistributionSessionSubscription::sendNotifications() const
             CJson json = status_notify_req_data->toJSON(true);
             std::string body(json.serialise());
             ogs_debug("DistributionSessionSubscription[%p]: sending: %s", this, body.c_str());
-            static const std::string post_method(OGS_SBI_HTTP_METHOD_POST);
-            static const std::string api_version(std::format("{}/{}", StatusNotifyReqData::apiName, StatusNotifyReqData::apiVersion));
-            std::shared_ptr<Open5GSSBIRequest> request(new Open5GSSBIRequest(post_method, notify_uri.value(), api_version,
-                                                body, OGS_SBI_CONTENT_JSON_TYPE));
+            std::shared_ptr<Open5GSSBIRequest> request(newStatusNotifyRequest(notify_uri.value(), body));
             RequestData *data = new RequestData{this, request, false, reported_before};
             m_cache->client->sendRequest(__notify_client_cb, request, data);
         }
@@ -484,12 +494,8 @@ bool DistributionSessionSubscription::processClientResponse(const Open5GSEvent &
                             m_distSessionSubscription.setNotifyUri(location);
                             m_cache->client.reset(new Open5GSSBIClient(location));
                         }
-                        static const std::string post_method(OGS_SBI_HTTP_METHOD_POST);
-                        static const std::string api_version(std::format("{}/{}", StatusNotifyReqData::apiName,
-                                                                          StatusNotifyReqData::apiVersion));
                         std::string body(req_data->request->content() ? req_data->request->content() : "");
-                        std::shared_ptr<Open5GSSBIRequest> retry(new Open5GSSBIRequest(post_method, location,
-                                                            api_version, body, OGS_SBI_CONTENT_JSON_TYPE));
+                        std::shared_ptr<Open5GSSBIRequest> retry(newStatusNotifyRequest(location, body));
                         RequestData *retry_data = new RequestData{this, retry, true};
                         Open5GSSBIClient *client = nullptr;
                         if (status == OGS_SBI_HTTP_STATUS_PERMANENT_REDIRECT) {

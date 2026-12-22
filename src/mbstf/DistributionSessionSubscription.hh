@@ -42,6 +42,7 @@ MBSTF_NAMESPACE_START
 
 class DistributionSession;
 class Open5GSEvent;
+class Open5GSSBIRequest;
 class Open5GSTimer;
 class TimerFunc;
 
@@ -110,6 +111,15 @@ public:
 
     /** Release what is still held for notifications sent for deleted sessions (at shutdown) */
     static void releaseFinalNotifications();
+
+    /** The 3gpp-Sbi-Callback type of the notification that this MBSTF sends: Nmbstf_DistSession_statusNotification */
+    static const char *callbackType();
+
+    /** The POST request that carries a status notification to @p uri, with @p body (StatusNotifyReqData as JSON)
+     * All the notifications of the MBSTF are built here: the first one of a subscription, the one that follows a redirection and the
+     * final one of a deleted session.
+     */
+    static std::shared_ptr<Open5GSSBIRequest> newStatusNotifyRequest(const std::string &uri, const std::string &body);
 
 private:
     void _setEventFlags();
