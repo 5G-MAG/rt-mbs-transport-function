@@ -118,3 +118,8 @@ test('test_object_manifest_handler',
 test('test_curl_cache_control',
     executable('testCurlCacheControl', 'test_CurlCacheControl.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('libcurl', required: true)])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# DistributionSession: objDistributionBaseUrl needs objIngestBaseUrl, see the test's own file comment.
+test('test_obj_distribution_base_url_needs_ingest_base_url',
+    executable('testObjDistributionBaseUrl', 'test_b4cd68b9ffd3_1bec996b7a36_objDistributionBaseUrl_needs_objIngestBaseUrl.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')

@@ -114,6 +114,7 @@ static void send_model_params_error(const ModelParamsException &err, Open5GSSBIS
                                     const std::string &log_prefix);
 static void _validate(const std::shared_ptr<DistSession> &dist_session);
 static void _refuseFecOnPacketSession(const std::shared_ptr<DistSession> &dist_session);
+static void _refuseDistributionBaseUrlWithoutIngestBaseUrl(const std::shared_ptr<DistSession> &dist_session);
 static std::shared_ptr<void> _reserveSharedIngest(const std::shared_ptr<DistSession> &dist_session);
 static bool request_too_large(Open5GSSBIRequest &request, Open5GSSBIStream &stream, int path_segments,
                               Open5GSSBIMessage &message, const NfServer::AppMetadata &app_meta,
@@ -929,6 +930,12 @@ DistributionSession &DistributionSession::distributionSessionReqData(const std::
         ex.addInvalidParameter(err.parameter, err.what());
     }
 
+    try {
+        _refuseDistributionBaseUrlWithoutIngestBaseUrl(new_dist_session);
+    } catch (ModelException &err) {
+        ex.addInvalidParameter(err.parameter, err.what());
+    }
+
     /* upTrafficFlowInfo (transportSessionId, destination address and port) names the FLUTE session that has been
        announced for this Distribution Session. TS 29.581 V19.3.0 gives it only "Write-Only: true" and no clause says
        whether an update may change it; as for objDistributionOperatingMode above, a change is refused rather than
@@ -1729,6 +1736,23 @@ static void _refuseFecOnPacketSession(const std::shared_ptr<DistSession> &dist_s
     }
 }
 
+/* With pull-based acquisition the object ingest base URL comes in the request, so it has to be there when the object distribution base
+ * URL is. With push-based acquisition the MBSTF gives it in its response, so a request without it is complete. */
+static void _refuseDistributionBaseUrlWithoutIngestBaseUrl(const std::shared_ptr<DistSession> &dist_session)
+{
+    // An object distribution base URL replaces an object ingest base URL, which a pull-based request has to give.
+    // Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.5, table 6.1.6.2.5-1, and 3GPP TS 29.500 V19.7.1, clause 5.2.7.2.
+    const auto &obj_distr_data = dist_session->getObjDistributionData();
+    if (!obj_distr_data || !obj_distr_data.value()) return;
+    const auto &data = obj_distr_data.value();
+    if (data->getObjAcquisitionMethod()->getValue() != ObjAcquisitionMethod::VAL_PULL) return;
+    if (data->getObjDistributionBaseUrl() && !data->getObjIngestBaseUrl()) {
+        throw ModelException("objIngestBaseUrl must be present if objDistributionBaseUrl is present and objAcquisitionMethod is PULL",
+                             "DistributionSession", "distSession.objDistributionData.objIngestBaseUrl",
+                             ProblemCause::MANDATORY_IE_MISSING);
+    }
+}
+
 /* With mbstf.packetIngest naming a fixed port, every unicast packet session shares it and is told apart by the source
  * address and port of the Application Provider's tunnel. TS 29.581 V18.6.0 table 6.1.6.2.14-1, afEgressTunAddr: "The
  * MBSTF shall use this information to validate the source IP address and port of incoming packets pertaining to the MBS
@@ -1736,9 +1760,9 @@ static void _refuseFecOnPacketSession(const std::shared_ptr<DistSession> &dist_s
  * apart, and no clause or application error covers a clash, so it is refused as an incorrect afEgressTunAddr (400). */
 static std::shared_ptr<void> _reserveSharedIngest(const std::shared_ptr<DistSession> &dist_session)
 {
-    if (!PacketIngester::sharedPortConfigured()) return nullptr;
     const auto &pkt_distr_data = dist_session->getPktDistributionData();
     if (!pkt_distr_data || !pkt_distr_data.value()) return nullptr;
+    if (!PacketIngester::sharedPortConfigured()) return nullptr;
     const auto &ingest_method = pkt_distr_data.value()->getPktIngestMethod();
     if (ingest_method && ingest_method.value()->getValue() != PktIngestMethod::VAL_UNICAST) return nullptr;
     const auto &ingest_addr = pkt_distr_data.value()->getMbStfIngestAddr();
@@ -1827,6 +1851,7 @@ static void _validate(const std::shared_ptr<DistSession> &dist_session)
                                      ProblemCause::MANDATORY_IE_MISSING);
             }
         }
+        _refuseDistributionBaseUrlWithoutIngestBaseUrl(dist_session);
     } else {
         const auto &pkt_distr_mode = pkt_distr_data.value()->getPktDistributionOperatingMode();
         const auto &pkt_ingest_method = pkt_distr_data.value()->getPktIngestMethod();
