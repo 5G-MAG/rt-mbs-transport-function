@@ -47,6 +47,7 @@ ObjectStore::Metadata::Metadata()
     ,m_objIngestBaseUrl()
     ,m_objDistributionBaseUrl()
     ,m_cacheExpires(std::nullopt)
+    ,m_originCacheControl(false)
     ,m_receivedTime(std::chrono::system_clock::now())
     ,m_created(std::chrono::system_clock::now())
     ,m_modified(std::chrono::system_clock::now())
@@ -71,6 +72,7 @@ ObjectStore::Metadata::Metadata(const std::string &object_id, const std::string 
     ,m_objIngestBaseUrl(obj_ingest_base_url)
     ,m_objDistributionBaseUrl(obj_distribution_base_url)
     ,m_cacheExpires(cache_expires)
+    ,m_originCacheControl(false)
     ,m_receivedTime(std::chrono::system_clock::now())
     ,m_created(std::chrono::system_clock::now())
     ,m_modified(last_modified)
@@ -106,6 +108,7 @@ ObjectStore::Metadata &ObjectStore::Metadata::operator=(const ObjectStore::Metad
     m_objDistributionBaseUrl = other.m_objDistributionBaseUrl;
     m_entityTag = other.m_entityTag;
     m_cacheExpires = other.m_cacheExpires;
+    m_originCacheControl = other.m_originCacheControl;
     m_availabilityStartTime = other.m_availabilityStartTime;
     m_availabilityEndTime = other.m_availabilityEndTime;
     m_receivedTime = other.m_receivedTime;
@@ -132,6 +135,7 @@ ObjectStore::Metadata &ObjectStore::Metadata::operator=(ObjectStore::Metadata &&
     m_objDistributionBaseUrl = std::move(other.m_objDistributionBaseUrl);
     m_entityTag = std::move(other.m_entityTag);
     m_cacheExpires = std::move(other.m_cacheExpires);
+    m_originCacheControl = other.m_originCacheControl;
     m_availabilityStartTime = std::move(other.m_availabilityStartTime);
     m_availabilityEndTime = std::move(other.m_availabilityEndTime);
     m_receivedTime = std::move(other.m_receivedTime);
@@ -150,6 +154,7 @@ bool ObjectStore::Metadata::operator==(const ObjectStore::Metadata& other) const
     return m_keepAfterSend == other.m_keepAfterSend &&
            m_compressedSend == other.m_compressedSend &&
            m_cacheExpires == other.m_cacheExpires &&
+           m_originCacheControl == other.m_originCacheControl &&
            m_receivedTime == other.m_receivedTime &&
            m_created == other.m_created &&
            m_modified == other.m_modified &&
