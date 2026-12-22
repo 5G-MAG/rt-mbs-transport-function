@@ -95,6 +95,9 @@ void ObjectCollectionController::setObjectPackager()
     auto fec_information = distributionSession().getFecInformation();
     packager(new ObjectListPackager(objectStore(), *this, ssm_port, rate_limit, mtu, tunnel_addr, tunnel_port, fec_information));
     auto pkgr = getObjectListPackager();
+    /* Each FDT Instance describes every object of the collection, so an object stays described once it has been sent.
+       Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.3. */
+    pkgr->retainTransmittedInFdt(true);
     subscribeToService(*pkgr);
     startWorker();
     // Catch up on anything the manifest already lists, in case it (and some of its objects) were

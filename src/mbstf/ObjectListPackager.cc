@@ -247,6 +247,7 @@ void ObjectListPackager::doObjectPackage() {
                     content_fec_oti,
                     LibFlute::Profile::MBS,
                     fec_redundancy_level));
+            configureNewTransmitter();
             } catch (const std::exception &err) {
                 ogs_error("Cannot create the FLUTE Transmitter, not transmitting: %s", err.what());
                 ObjectPackager::PackagingFailedEvent packaging_failed(
@@ -349,11 +350,11 @@ void ObjectListPackager::doObjectPackage() {
             // why. The 60s fallback is the pre-existing behaviour for an object whose
             // ingest response carried no expiry, and rests on no clause.
             const auto now = time_type::clock::now();
-            const auto &ctx = App::self().context();
+            const auto min_expiry = minimumObjectExpiry();
             const auto expires_at = fileExpiryTime(metadata.cacheExpires(), metadata.availabilityEndTime(),
                                                    now + 60s,
-                                                   ctx ? std::optional<time_type>(now + ctx->minimumObjectExpiry)
-                                                       : std::nullopt);
+                                                   min_expiry ? std::optional<time_type>(now + *min_expiry)
+                                                              : std::nullopt);
             file_desc->set_expiry_time(expires_at);
 
             // TS 26.517 V18.6.0 clause 6.2.3.5: "-The Cache-Control@Expires attribute shall be used to
@@ -396,6 +397,13 @@ void ObjectListPackager::doObjectPackage() {
     m_io.run_one();
 }
 
+std::optional<std::chrono::milliseconds> ObjectListPackager::minimumObjectExpiry() const
+{
+    const auto &ctx = App::self().context();
+    if (ctx) return ctx->minimumObjectExpiry;
+    return std::nullopt;
+}
+
 void ObjectListPackager::sortListByPolicy() {
     m_packageItems.sort([](const PackageItem &a, const PackageItem &b) {
         if (a.deadline().has_value() && b.deadline().has_value()) {
@@ -415,6 +423,8 @@ void ObjectListPackager::flushQueue()
 {
     std::lock_guard<std::recursive_mutex> lock(*m_packageItemsMutex);
     m_packageItems.clear();
+    /* A collection kept described after it was sent is no longer described once it is flushed. */
+    if (retainTransmittedInFdt()) withdrawAllFromFdt();
 }
 
 bool ObjectListPackager::deactivate()

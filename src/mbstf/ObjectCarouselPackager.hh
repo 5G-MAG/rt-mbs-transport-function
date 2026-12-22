@@ -110,10 +110,13 @@ public:
 
 protected:
     virtual void doObjectPackage();
+    /** The shortest time an object stays described as available, from the configuration of the MBSTF. */
+    virtual std::chrono::milliseconds minimumObjectExpiry() const;
 
 private:
     bool streamsAllocateToi(const std::function<std::pair<uint32_t, std::shared_ptr<ObjectStore::Object> >()> &get_toi_fn);
     void streamsRemoveToi(uint32_t toi);
+    void streamsDropToi(uint32_t toi);
     void scheduleCarousel();
     void ensureTransmitter();
     void errorInCarousel(const std::string &reason, ObjectPackager::PackagingFailedEvent::FailureType fail_type);

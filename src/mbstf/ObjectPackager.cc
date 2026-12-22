@@ -99,6 +99,45 @@ bool ObjectPackager::deactivate()
     return false;
 }
 
+ObjectPackager &ObjectPackager::retainTransmittedInFdt(bool retain)
+{
+    std::lock_guard<decltype(m_transmitterMutex)::element_type> lock(*m_transmitterMutex);
+    m_retainTransmittedInFdt = retain;
+    if (m_transmitter) m_transmitter->retain_transmitted_in_fdt(retain);
+    return *this;
+}
+
+void ObjectPackager::configureNewTransmitter()
+{
+    if (m_transmitter) m_transmitter->retain_transmitted_in_fdt(m_retainTransmittedInFdt);
+}
+
+std::set<uint32_t> ObjectPackager::fdtDescribedTois() const
+{
+    std::set<uint32_t> tois;
+    std::lock_guard<decltype(m_transmitterMutex)::element_type> lock(*m_transmitterMutex);
+    if (m_transmitter) {
+        for (const auto &entry : m_transmitter->fdt().file_entries()) tois.insert(entry.toi);
+    }
+    return tois;
+}
+
+void ObjectPackager::withdrawFromFdt(uint32_t toi)
+{
+    if (toi == 0) return;
+    std::lock_guard<decltype(m_transmitterMutex)::element_type> lock(*m_transmitterMutex);
+    if (m_transmitter) m_transmitter->withdraw_file(toi);
+}
+
+void ObjectPackager::withdrawAllFromFdt()
+{
+    std::lock_guard<decltype(m_transmitterMutex)::element_type> lock(*m_transmitterMutex);
+    if (!m_transmitter) return;
+    std::set<uint32_t> tois;
+    for (const auto &entry : m_transmitter->fdt().file_entries()) tois.insert(entry.toi);
+    for (uint32_t toi : tois) m_transmitter->withdraw_file(toi);
+}
+
 uint64_t ObjectPackager::tsi() const
 {
     return m_controller.distributionSession().getTSI();

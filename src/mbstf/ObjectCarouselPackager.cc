@@ -130,6 +130,9 @@ ObjectCarouselPackager::ObjectCarouselPackager(const std::shared_ptr<ObjectStore
     if (tunnel_address) {
         m_tunnelEndpoint = boost::asio::ip::udp::endpoint(boost::asio::ip::make_address(tunnel_address.value()), tunnel_port);
     }
+    /* An object waiting for its next repetition stays described in the FDT, and leaves it only when it leaves the carousel
+       (remove(), flushQueue()). Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.4. */
+    retainTransmittedInFdt(true);
     startWorker();
     startScheduler();
 }
@@ -152,6 +155,7 @@ ObjectCarouselPackager::ObjectCarouselPackager(const std::shared_ptr<ObjectStore
     if (tunnel_address) {
         m_tunnelEndpoint = boost::asio::ip::udp::endpoint(boost::asio::ip::make_address(tunnel_address.value()), tunnel_port);
     }
+    retainTransmittedInFdt(true);
     startWorker();
     startScheduler();
 }
@@ -175,6 +179,7 @@ ObjectCarouselPackager::ObjectCarouselPackager(const std::shared_ptr<ObjectStore
     if (tunnel_address) {
         m_tunnelEndpoint = boost::asio::ip::udp::endpoint(boost::asio::ip::make_address(tunnel_address.value()), tunnel_port);
     }
+    retainTransmittedInFdt(true);
     startWorker();
     startScheduler();
 }
@@ -207,6 +212,10 @@ bool ObjectCarouselPackager::add(PackageItem &&item) {
 bool ObjectCarouselPackager::remove(const PackageItem &item) {
     std::lock_guard<decltype(m_packageItemsMutex)::element_type> lock(*m_packageItemsMutex);
     m_packageItems.remove_if([&item](const PackageItem &pkg_item) -> bool { return item.object()->second.objectId() == pkg_item.object()->second.objectId(); });
+    /* An object that has left the carousel is no longer described, and is not sent on if its transmission is under way. */
+    const uint32_t toi = item.toi();
+    streamsDropToi(toi);
+    withdrawFromFdt(toi);
     m_packagingUpdateCondVar.notify_all();
     return true;
 }
@@ -324,6 +333,7 @@ void ObjectCarouselPackager::ensureTransmitter()
                                                       content_fec_oti,
                                                       LibFlute::Profile::MBS,
                                                       fec_redundancy_level));
+        configureNewTransmitter();
         } catch (const std::exception &err) {
             m_transmitterFailure = std::string("Cannot create the FLUTE Transmitter, not transmitting: ") + err.what();
             m_schedulingCancel = true;
@@ -378,6 +388,13 @@ void ObjectCarouselPackager::flushQueue()
 {
     std::lock_guard<std::recursive_mutex> lock(*m_packageItemsMutex);
     m_packageItems.clear();
+    /* The carousel is empty, so nothing is described (refilled when the session is activated again). */
+    {
+        std::lock_guard<decltype(m_streamsMutex)::element_type> streams_lock(*m_streamsMutex);
+        m_streams.clear();
+    }
+    withdrawAllFromFdt();
+    m_packagingUpdateCondVar.notify_all();
 }
 
 bool ObjectCarouselPackager::deactivate()
@@ -417,6 +434,12 @@ void ObjectCarouselPackager::streamsRemoveToi(uint32_t toi)
         m_streams.erase(it);
         m_packagingUpdateCondVar.notify_all();
     }
+}
+
+void ObjectCarouselPackager::streamsDropToi(uint32_t toi)
+{
+    std::lock_guard<decltype(m_streamsMutex)::element_type> lock(*m_streamsMutex);
+    if (m_streams.erase(toi)) m_packagingUpdateCondVar.notify_all();
 }
 
 void ObjectCarouselPackager::scheduleCarousel()
@@ -581,7 +604,7 @@ void ObjectCarouselPackager::scheduleCarousel()
                 using fdt_time_type = LibFlute::Transmitter::FileDescription::date_time_type;
                 const auto now = fdt_time_type::clock::now();
                 auto earliest_expiry_after = std::chrono::duration_cast<fdt_time_type::duration>(
-                        App::self().context()->minimumObjectExpiry);
+                        minimumObjectExpiry());
                 if (!std::isnan(pkg_item.repetitionInterval().count())) {
                     earliest_expiry_after = std::max(earliest_expiry_after,
                             std::chrono::duration_cast<fdt_time_type::duration>(2 * pkg_item.repetitionInterval()));
@@ -616,6 +639,11 @@ void ObjectCarouselPackager::scheduleCarousel()
             break;
         }
     }
+}
+
+std::chrono::milliseconds ObjectCarouselPackager::minimumObjectExpiry() const
+{
+    return App::self().context()->minimumObjectExpiry;
 }
 
 void ObjectCarouselPackager::errorInCarousel(const std::string &reason, ObjectPackager::PackagingFailedEvent::FailureType fail_type)

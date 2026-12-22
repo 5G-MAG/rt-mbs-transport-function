@@ -17,6 +17,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <set>
 #include <thread>
 
 #include <netinet/in.h>
@@ -168,6 +169,18 @@ public:
     virtual bool deactivate(); // returns true if deactivation was immediate
     virtual void flushQueue() {};
 
+    /** Whether an object stays described in the FDT after its transmission, until it is withdrawn.
+     *
+     * Off by default, which keeps the description only for as long as the object is being sent. A mode that
+     * repeats objects, or keeps a collection, turns it on and calls withdrawFromFdt() for an object that leaves.
+     * Takes effect on a Transmitter that exists already, and on the one made later.
+     */
+    ObjectPackager &retainTransmittedInFdt(bool retain);
+    bool retainTransmittedInFdt() const { return m_retainTransmittedInFdt; };
+
+    /** The TOIs of the objects the FDT of the Transmitter describes now, empty when there is no Transmitter. */
+    std::set<uint32_t> fdtDescribedTois() const;
+
 protected:
     const std::shared_ptr<ObjectStore> &objectStore() const { return m_objectStore; };
     std::shared_ptr<ObjectStore> &objectStore() { return m_objectStore; };
@@ -186,6 +199,13 @@ protected:
     const std::optional<std::shared_ptr<reftools::mbstf::FECConfig>> &fecInformation() const { return m_fecInformation; };
 
     virtual void doObjectPackage() = 0;
+
+    /** Applies the settings of this packager to a Transmitter it has just made. Called with m_transmitterMutex held. */
+    void configureNewTransmitter();
+    /** Takes the object of the given TOI out of the FDT and stops sending it. Does nothing for TOI 0 or when there is no Transmitter. */
+    void withdrawFromFdt(uint32_t toi);
+    /** Takes every object out of the FDT and stops sending them all. */
+    void withdrawAllFromFdt();
 
     std::shared_ptr<std::recursive_mutex> m_transmitterMutex;
     std::shared_ptr<LibFlute::Transmitter> m_transmitter;
@@ -208,6 +228,7 @@ private:
     std::optional<std::string> m_tunnelAddress;
     in_port_t m_tunnelPort;
     std::optional<std::shared_ptr<reftools::mbstf::FECConfig>> m_fecInformation;
+    std::atomic_bool m_retainTransmittedInFdt{false};
 };
 
 MBSTF_NAMESPACE_STOP

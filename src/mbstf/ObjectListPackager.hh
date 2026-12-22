@@ -145,6 +145,8 @@ public:
 
 protected:
     virtual void doObjectPackage();
+    /** The shortest time an object stays described as available, from the configuration of the MBSTF, when there is one. */
+    virtual std::optional<std::chrono::milliseconds> minimumObjectExpiry() const;
 
 private:
     void sortListByPolicy();

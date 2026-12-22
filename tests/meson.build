@@ -148,3 +148,8 @@ test('test_push_ingest_server_header',
 test('test_push_ingest_endpoint_tls',
     executable('testPushIngestEndpointTls', 'test_4ed483cc0a65_b1d5cc3eaac6_push_ingest_endpoint_tls.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests]),
     args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# ObjectCarouselPackager and ObjectListPackager (collection): the FDT describes every object of the carousel or collection, see the test's own file comment.
+test('test_fdt_retention',
+    executable('testFdtRetention', 'test_6346aba7a2f9_1fb54b48174e_fdt_retention.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
