@@ -36,6 +36,7 @@
 #include "App.hh"
 #include "DistributionSession.hh"
 #include "DistributionSessionNotificationEvent.hh"
+#include "JsonPatch.hh"
 #include "LocalEvents.hh"
 #include "Open5GSNetworkFunction.hh"
 #include "Open5GSTimer.hh"
@@ -283,7 +284,8 @@ bool DistributionSessionSubscription::operator==(const DistributionSessionSubscr
 
 const std::string &DistributionSessionSubscription::notifyUri() const
 {
-    auto notify_uri = m_distSessionSubscription.getNotifyUri();
+    /* a reference, not a copy: the string that is returned is the one of the model, which outlives the call */
+    const auto &notify_uri = m_distSessionSubscription.getNotifyUri();
     if (!notify_uri) {
         static const std::string empty{};
         return empty;
@@ -303,17 +305,18 @@ const std::optional<std::string> &DistributionSessionSubscription::nfcInstanceId
 
 DistributionSessionSubscription &DistributionSessionSubscription::update(CJson &json, bool as_request)
 {
-    /* Update from json patch, on a copy: the subscription is replaced by the copy once the expiryTime that it gives has been read, so a patch
-       that gives one that cannot be read leaves the subscription as it was. */
-    DistSessionSubscription patched(m_distSessionSubscription);
-    if (json.isArray()) {
-        for (auto json_patch_it = json.begin(); json_patch_it != json.end(); ++json_patch_it) {
-            patched.applyJSONPatch(*json_patch_it);
-        }
-    } else if (json.isObject()) {
-        patched.applyJSONPatch(json);
-    } else {
-        throw ModelException("Not a correctly formatted JSON patch list", "DistSessionSubscription");
+    // The patch document is applied, with all its operations or none, to the representation of the subscription, and the subscription that it
+    // gives replaces this one once it has been read: a patch that fails at one of its operations leaves the subscription as it was.
+    // Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.3.5.3.2.
+    CJson document = m_distSessionSubscription.toJSON(true);
+    const auto &subscription_uri = m_distSessionSubscription.getDistSessionSubscUri();
+    if (subscription_uri) document.set("distSessionSubscUri", CJson::wrap(subscription_uri.value()));
+    CJson patched_json = JsonPatch::apply(document, json);
+    DistSessionSubscription patched(patched_json, true);
+    /* the Read-Only subscription URI is not part of a request, so it is taken from the document */
+    {
+        CJson patched_uri = patched_json.getObjectItemCaseSensitive("distSessionSubscUri");
+        if (patched_uri.isString()) patched.setDistSessionSubscUri(std::string(patched_uri.stringValue()));
     }
     const auto expiry_time = parse_expiry_time(patched.getExpiryTime());
     m_distSessionSubscription = std::move(patched);

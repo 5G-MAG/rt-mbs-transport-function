@@ -229,3 +229,8 @@ test('test_fetch_time_replacement',
 test('test_subscription_expiry_time_offset',
     executable('testSubscriptionExpiryTimeOffset', 'test_b85ba2867961_subscription_expiry_time_offset.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# DistributionSessionSubscription: the JSON Patch (IETF RFC 6902) of a status subscription has the six operations and applies as a whole (TS 29.581 clause 6.1.3.5.3.2), see the test's own file comment.
+test('test_subscription_json_patch',
+    executable('testSubscriptionJsonPatch', 'test_36bca0a20456_subscription_json_patch.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
