@@ -224,3 +224,8 @@ test('test_overload_limits',
 test('test_fetch_time_replacement',
     executable('testFetchTimeReplacement', 'test_b1f75a5f9f19_9c6729c5d621_a05c96a4c3f5_736f84341bf6_fetch_time_replacement.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('libcurl', required: true)])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# DistributionSessionSubscription: the expiryTime of a status subscription is read whatever its time zone offset (TS 29.581 clause 6.1.6.2.10), see the test's own file comment.
+test('test_subscription_expiry_time_offset',
+    executable('testSubscriptionExpiryTimeOffset', 'test_b85ba2867961_subscription_expiry_time_offset.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')

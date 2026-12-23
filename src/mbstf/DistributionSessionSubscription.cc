@@ -17,12 +17,15 @@
  * under the License.
  */
 
+#include <cctype>
 #include <chrono>
 #include <limits>
 #include <utility>
 #include <list>
 #include <map>
 #include <memory>
+#include <optional>
+#include <sstream>
 #include <string>
 
 #include <uuid/uuid.h>
@@ -133,6 +136,7 @@ public:
 }
 
 static int __notify_client_cb(int status, ogs_sbi_response_t *response, void *data);
+static std::optional<std::chrono::system_clock::time_point> parse_expiry_time(const std::optional<std::string> &expiry_time);
 
 namespace {
     struct RequestData {
@@ -169,7 +173,14 @@ DistributionSessionSubscription::DistributionSessionSubscription(const std::weak
 {
     _setSubscriptionId();
     _setEventFlags();
-    _setExpiryTime();
+    try {
+        _setExpiryTime();
+    } catch (...) {
+        /* the destructor does not run for an object that is not constructed */
+        delete m_cache;
+        m_cache = nullptr;
+        throw;
+    }
     _scheduleExpiryTimer();
 }
 
@@ -184,7 +195,14 @@ DistributionSessionSubscription::DistributionSessionSubscription(const std::weak
 {
     _setSubscriptionId();
     _setEventFlags();
-    _setExpiryTime();
+    try {
+        _setExpiryTime();
+    } catch (...) {
+        /* the destructor does not run for an object that is not constructed */
+        delete m_cache;
+        m_cache = nullptr;
+        throw;
+    }
     _scheduleExpiryTimer();
 }
 
@@ -285,18 +303,22 @@ const std::optional<std::string> &DistributionSessionSubscription::nfcInstanceId
 
 DistributionSessionSubscription &DistributionSessionSubscription::update(CJson &json, bool as_request)
 {
-    /* Update from json patch */
+    /* Update from json patch, on a copy: the subscription is replaced by the copy once the expiryTime that it gives has been read, so a patch
+       that gives one that cannot be read leaves the subscription as it was. */
+    DistSessionSubscription patched(m_distSessionSubscription);
     if (json.isArray()) {
         for (auto json_patch_it = json.begin(); json_patch_it != json.end(); ++json_patch_it) {
-            m_distSessionSubscription.applyJSONPatch(*json_patch_it);
+            patched.applyJSONPatch(*json_patch_it);
         }
     } else if (json.isObject()) {
-        m_distSessionSubscription.applyJSONPatch(json);
+        patched.applyJSONPatch(json);
     } else {
         throw ModelException("Not a correctly formatted JSON patch list", "DistSessionSubscription");
     }
+    const auto expiry_time = parse_expiry_time(patched.getExpiryTime());
+    m_distSessionSubscription = std::move(patched);
+    m_expiryTime = expiry_time;
     _setEventFlags();
-    _setExpiryTime();
     _scheduleExpiryTimer();
     return *this;
 }
@@ -626,18 +648,66 @@ void DistributionSessionSubscription::_setEventFlags()
     }
 }
 
+/* The expiryTime of a subscription is an OpenAPI date-time, which is an RFC 3339 date-time: its time zone is "Z" or an offset from UTC written
+ * as +hh:mm or -hh:mm. The time is the time of day of the date and time less the offset. A value that is not such a time, which the pattern of
+ * the model lets through when a date or a time of day does not exist, is refused as an optional IE with a value that is not correct.
+ * Basis: 3GPP TS 29.571 V19.8.0, clause 5.2.2.
+ */
+static std::chrono::system_clock::time_point parse_expiry_time(const std::string &expiry_time)
+{
+    const auto refuse = [&expiry_time]() {
+        return ModelException(std::string("The expiryTime \"") + expiry_time + "\" is not an RFC 3339 date-time", "DistSessionSubscription",
+                              "expiryTime", fiveg_mag_reftools::ProblemCause::OPTIONAL_IE_INCORRECT);
+    };
+    const auto digit = [&expiry_time](std::string::size_type pos) {
+        return pos < expiry_time.size() && std::isdigit(static_cast<unsigned char>(expiry_time[pos]));
+    };
+
+    std::string local(expiry_time);
+    std::chrono::minutes offset{0};
+    if (!local.empty() && local.back() == 'Z') {
+        local.pop_back();
+    } else if (local.size() > 6) {
+        const auto zone = local.size() - 6;
+        if ((local[zone] != '+' && local[zone] != '-') || !digit(zone + 1) || !digit(zone + 2) || local[zone + 3] != ':' ||
+            !digit(zone + 4) || !digit(zone + 5)) {
+            throw refuse();
+        }
+        const int hours = (local[zone + 1] - '0') * 10 + (local[zone + 2] - '0');
+        const int minutes = (local[zone + 4] - '0') * 10 + (local[zone + 5] - '0');
+        if (hours > 23 || minutes > 59) throw refuse();
+        offset = std::chrono::minutes(hours * 60 + minutes);
+        if (local[zone] == '-') offset = -offset;
+        local.erase(zone);
+    } else {
+        throw refuse();
+    }
+
+    /* the clock reads at most nine digits of a fraction of a second, and a date-time can give more */
+    const auto point = local.find('.');
+    if (point != std::string::npos) {
+        const auto end = local.find_first_not_of("0123456789", point + 1);
+        const auto digits_end = end == std::string::npos ? local.size() : end;
+        if (digits_end - (point + 1) > 9) local.erase(point + 10, digits_end - (point + 10));
+    }
+
+    std::chrono::utc_clock::time_point utc_time;
+    std::istringstream is{local};
+    is.imbue(std::locale("C"));
+    is >> std::chrono::parse("%FT%T", utc_time);
+    if (is.fail() || is.peek() != std::istringstream::traits_type::eof()) throw refuse();
+    return std::chrono::utc_clock::to_sys(utc_time) - offset;
+}
+
+static std::optional<std::chrono::system_clock::time_point> parse_expiry_time(const std::optional<std::string> &expiry_time)
+{
+    if (!expiry_time) return std::nullopt;
+    return parse_expiry_time(expiry_time.value());
+}
+
 void DistributionSessionSubscription::_setExpiryTime()
 {
-    auto opt_expiry_time = m_distSessionSubscription.getExpiryTime();
-    if (!opt_expiry_time) {
-        m_expiryTime.reset();
-    } else {
-        std::chrono::utc_clock::time_point utc_exp_time;
-        std::istringstream is{opt_expiry_time.value()};
-        is.imbue(std::locale("C"));
-        is >> std::chrono::parse("%FT%TZ", utc_exp_time);
-        m_expiryTime = std::chrono::utc_clock::to_sys(utc_exp_time);
-    }
+    m_expiryTime = parse_expiry_time(m_distSessionSubscription.getExpiryTime());
 }
 
 void DistributionSessionSubscription::_scheduleExpiryTimer()
