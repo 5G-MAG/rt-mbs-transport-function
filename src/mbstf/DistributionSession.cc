@@ -557,7 +557,7 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
             if (dist_session) {
                 try {
                     dist_session->removeSubscription(expired->second);
-                    ogs_debug("Removed expired subscription %s from Distribution Session %s",
+                    ogs_debug("Removed subscription %s (expired, or unknown to its receiver) from Distribution Session %s",
                               expired->second.c_str(), expired->first.c_str());
                 } catch (std::range_error &ex) {
                     /* already gone, e.g. deleted through the API before the timer fired */

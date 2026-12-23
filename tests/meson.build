@@ -194,3 +194,8 @@ test('test_access_token_at_nmbstf_distsession',
 test('test_mbupf_tunnel_address_ipv6_object_session',
     executable('testMbUpfTunAddrIpv6ObjectSession', 'test_2f47db13a5f6_mbUpfTunAddr_ipv6_object_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Nmbstf-distsession notifications: a subscription that its receiver does not know is ended (TS 29.500 clause 6.2.3), see the test's own file comment.
+test('test_notification_receiver_unknown_subscription',
+    executable('testNotificationReceiverUnknownSubscription', 'test_b0fd40ee24e8_notification_receiver_unknown_subscription.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')

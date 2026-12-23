@@ -510,6 +510,14 @@ bool DistributionSessionSubscription::processClientResponse(const Open5GSEvent &
                     /* RFC 9110 section 15: “4xx (Client Error): The request contains bad syntax or cannot be fulfilled”
                        Repeating it unchanged would fail the same way, so it is not repeated. */
                     ogs_warn("Notification to %s rejected %i; not repeated", req_data->request->uri(), status);
+                    // A receiver that says that the subscription is unknown to it is not notified again: the subscription is ended.
+                    // Basis: 3GPP TS 29.500 V19.7.1, clause 6.2.3.
+                    const std::string problem(resp.content() ? resp.content() : "", resp.content() ? resp.contentLength() : 0);
+                    if (answerEndsSubscription(status, problem)) {
+                        ogs_warn("Notification to %s: the receiver does not know the subscription; ending subscription %s",
+                                 req_data->request->uri(), m_subscriptionId.c_str());
+                        terminate();
+                    }
                 } else if (status >= 500 && status <= 599) {
                     /* RFC 9110 section 15: “5xx (Server Error): The server failed to fulfill an apparently valid request”
                        The same notification may therefore succeed later, so its events are put back
@@ -553,6 +561,36 @@ bool DistributionSessionSubscription::processClientResponse(const Open5GSEvent &
         break;
     }
     return false;
+}
+
+bool DistributionSessionSubscription::answerEndsSubscription(int status, const std::string &content)
+{
+    if (status != OGS_SBI_HTTP_STATUS_BAD_REQUEST && status != OGS_SBI_HTTP_STATUS_NOT_FOUND) return false;
+    try {
+        const CJson cause = CJson::parse(content).getObjectItemCaseSensitive("cause");
+        if (!cause.isString()) return false;
+        const std::string name(cause.stringValue());
+        return (status == OGS_SBI_HTTP_STATUS_BAD_REQUEST && name == "RESOURCE_CONTEXT_NOT_FOUND") ||
+               (status == OGS_SBI_HTTP_STATUS_NOT_FOUND && name == "SUBSCRIPTION_NOT_FOUND");
+    } catch (const std::exception &) {
+        return false; // no ProblemDetails in the answer
+    }
+}
+
+void DistributionSessionSubscription::terminate() const
+{
+    const std::shared_ptr<DistributionSession> dist_session(m_distributionSession.lock());
+    if (!dist_session) return;
+    /* The answer is handled while the subscriptions of the session are walked, so the removal is left to the event thread afterwards, by
+       the event that removes an expired subscription. */
+    std::shared_ptr<Open5GSEvent> event(new Open5GSEvent(new ogs_event_t));
+    event->ogsEvent()->id = LocalEvents::SUBSCRIPTION_EXPIRED;
+    event->setSbiData(new std::pair<std::string, std::string>(dist_session->distributionSessionId(), m_subscriptionId));
+    try {
+        App::self().ogsApp()->pushEvent(event);
+    } catch (std::exception &ex) {
+        ogs_error("Failed to push the removal of subscription %s: %s", m_subscriptionId.c_str(), ex.what());
+    }
 }
 
 void DistributionSessionSubscription::_setEventFlags()
