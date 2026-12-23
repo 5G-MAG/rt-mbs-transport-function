@@ -351,15 +351,16 @@ void ObjectListPackager::doObjectPackage() {
 
             m_queued = true;
 
-            // File@Expires is capped at the object's availability end time; see fileExpiryTime() for
-            // why. The 60s fallback is the pre-existing behaviour for an object whose
-            // ingest response carried no expiry, and rests on no clause.
+            // File@Expires is no later than the object's availability start time, and no later than its end time.
+            // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
+            // The 60s fallback is the pre-existing behaviour for an object whose ingest response carried no expiry, and rests on no clause.
             const auto now = time_type::clock::now();
             const auto min_expiry = minimumObjectExpiry();
             const auto expires_at = fileExpiryTime(metadata.cacheExpires(), metadata.availabilityEndTime(),
                                                    now + 60s,
                                                    min_expiry ? std::optional<time_type>(now + *min_expiry)
-                                                              : std::nullopt);
+                                                              : std::nullopt,
+                                                   metadata.availabilityStartTime());
             file_desc->set_expiry_time(expires_at);
 
             // TS 26.517 V18.6.0 clause 6.2.3.5: "-The Cache-Control@Expires attribute shall be used to

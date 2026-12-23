@@ -12,7 +12,7 @@
 
 /* Covers the transmission ordering the segment streaming operating mode requires.
  *
- * TS 26.517 V18.6.0 clause 6.2.3.5: "The MBSTF shall transmit each object in the object list such
+ * TS 26.517 V19.3.0 clause 6.2.3.5: "The MBSTF shall transmit each object in the object list such
  * that the last packet of the delivered FLUTE transmission object (including any FEC recovery
  * packets, when configured) is available at the MBSTF Client no later than its availability start
  * time."
@@ -199,6 +199,39 @@ static void testFileExpiryEarliest()
           "testFileExpiryEarliest changes nothing when no earliest is given");
 }
 
+/* Case c21efa066a80 (ProjectTrackers #280, File@Expires of an object of a segment stream):
+ *
+ * TS 26.517 V19.3.0 clause 6.2.3.5: “The File@Expires attribute for each object shall be set such that it is equal to or earlier than its latest availability start time.”
+ *
+ * The availability start time is the ceiling of File@Expires, as the sentence says, and the availability end time, which is not earlier than the
+ * start time, still is one: the sentence that follows it gives the end time to Cache-Control@Expires.
+ */
+static void testFileExpiryBoundedByAvailabilityStart_c21efa066a80()
+{
+    const auto now = time_type::clock::now();
+    const auto availability_start = now + 10s;
+    const auto availability_end = now + 600s;
+    const auto fallback = now + 3600s;
+
+    check(ObjectListPackager::fileExpiryTime(now + 60s, availability_end, fallback, std::nullopt, availability_start) == availability_start,
+          "testFileExpiryTime clamps a later Cache-Control down to the availability start time (c21efa066a80)");
+    check(ObjectListPackager::fileExpiryTime(now + 5s, availability_end, fallback, std::nullopt, availability_start) == now + 5s,
+          "testFileExpiryTime keeps a Cache-Control that is earlier than the availability start time (c21efa066a80)");
+    check(ObjectListPackager::fileExpiryTime(std::nullopt, availability_end, fallback, std::nullopt, availability_start) == availability_start,
+          "testFileExpiryTime clamps the fallback to the availability start time (c21efa066a80)");
+    check(ObjectListPackager::fileExpiryTime(now + 60s, std::nullopt, fallback, std::nullopt, availability_start) == availability_start,
+          "testFileExpiryTime clamps to the availability start time when no availability end time is known (c21efa066a80)");
+    check(ObjectListPackager::fileExpiryTime(now + 60s, availability_end, fallback, std::nullopt, std::nullopt) == now + 60s,
+          "testFileExpiryTime does not clamp to a start time that is not known (c21efa066a80)");
+    check(ObjectListPackager::fileExpiryTime(now + 60s, now + 4s, fallback, std::nullopt, availability_start) == now + 4s,
+          "testFileExpiryTime keeps the availability end time as a ceiling too when it is the earlier (c21efa066a80)");
+    /* the earliest expiry that is raised for an origin that sends an object already expired is below the ceiling: the clause is a shall */
+    check(ObjectListPackager::fileExpiryTime(now - 5s, availability_end, fallback, now + 30s, availability_start) == availability_start,
+          "testFileExpiryTime does not raise the expiry above the availability start time for the earliest expiry (c21efa066a80)");
+    check(ObjectListPackager::fileExpiryTime(now - 5s, availability_end, fallback, now + 5s, availability_start) == now + 5s,
+          "testFileExpiryTime raises an expiry that is already past to the earliest when that is below the availability start time (c21efa066a80)");
+}
+
 /* The queue orders by deadline, so an item constructed without one cannot participate in that
  * ordering at all. Guards the wiring in ObjectStreamingController::sendToPackager(), which passes
  * the object's availability start time: before it, every segment-streaming item was undated and
@@ -236,6 +269,7 @@ int main()
     testFileExpiryKeepsEarlierCacheControl();
     testFileExpiryWithoutAvailabilityEnd();
     testFileExpiryEarliest();
+    testFileExpiryBoundedByAvailabilityStart_c21efa066a80();
     testItemCarriesTheAvailabilityStartTimeAsItsDeadline();
 
     std::cout << "Test: ObjectListPackager Pass: " << pass << " Fail: " << fail << std::endl;

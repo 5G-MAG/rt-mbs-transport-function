@@ -88,15 +88,15 @@ public:
 
     /** The File@Expires value for an object.
      *
-     * The object's availability end time is a ceiling, not another candidate: after it the object is not
-     * available, so an announced expiry later than that would claim it can still be used. An ingest
-     * response's Cache-Control can sit either side of it, so the earlier of the two is taken whenever both
-     * are known.
+     * The object's availability start time is a ceiling: TS 26.517 V19.3.0 clause 6.2.3.5 has the File@Expires attribute of each object set
+     * "equal to or earlier than its latest availability start time". The availability end time, which is not earlier than the start time, is
+     * a ceiling too, so an announced expiry later than it would claim that the object can still be used after it is not available; it is the
+     * one that applies when the start time is not known. An ingest response's Cache-Control can sit either side of them, so the earliest of
+     * them and of the expiry from the response is taken whenever they are known. The same clause gives the end time to Cache-Control@Expires.
      *
-     * TS 26.517 V18.6.0 clause 6.2.3.5 words the ceiling for this attribute as the availability start
-     * time, "equal to or earlier than its latest availability start time", and gives the end time to
-     * Cache-Control@Expires; File@Expires was removed from TS 26.346 in V19.2.0. The difference is to be
-     * raised with 3GPP (see the discussion on rt-mbs-transport-function#81).
+     * File@Expires is no longer declared in the profiled schema of TS 26.346 V19.3.0 (it is admitted by xs:anyAttribute), and the receivers of
+     * the MBS Client do not apply it, so a value that is already past when the object is sent (the object is sent after its start time) does not
+     * make the object expired for them.
      *
      * A named rule rather than inline arithmetic so that it can be tested directly; the call site
      * sits inside the send path, which needs a live FLUTE transmitter and its sockets.
@@ -106,15 +106,20 @@ public:
      * \param fallback           Used when the ingest response carried no expiry.
      * \param earliest           The earliest expiry to announce, if any. An origin that sends an object
      *                          already expired would otherwise have it announced expired, and the MBS
-     *                          Client would not cache it. The availability end time still caps the result.
+     *                          Client would not cache it. The availability start and end times still cap the result.
+     * \param availability_start The object's availability start time, if known.
      * \return the File@Expires value to write.
      */
     static time_type fileExpiryTime(const std::optional<time_type> &cache_expires,
                                     const std::optional<time_type> &availability_end,
                                     const time_type &fallback,
-                                    const std::optional<time_type> &earliest = std::nullopt) {
+                                    const std::optional<time_type> &earliest = std::nullopt,
+                                    const std::optional<time_type> &availability_start = std::nullopt) {
         time_type expires_at = cache_expires.value_or(fallback);
         if (earliest && *earliest > expires_at) expires_at = *earliest;
+        if (availability_start && *availability_start < expires_at) {
+            expires_at = *availability_start;
+        }
         if (availability_end && *availability_end < expires_at) {
             expires_at = *availability_end;
         }
