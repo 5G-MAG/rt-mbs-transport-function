@@ -219,3 +219,8 @@ test('test_server_failure_causes',
 test('test_overload_limits',
     executable('testOverloadLimits', 'test_1279e15560da_overload_limits.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# ObjectManifestHandler::update(): the earliestFetchTime and latestFetchTime of a replacement object manifest hold for the objects it keeps (TS 26.517 clause 6.1.2, TS 26.502 clause 4.5.10), see the test's own file comment.
+test('test_fetch_time_replacement',
+    executable('testFetchTimeReplacement', 'test_b1f75a5f9f19_9c6729c5d621_a05c96a4c3f5_736f84341bf6_fetch_time_replacement.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('libcurl', required: true)])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')

@@ -16,6 +16,7 @@
 #include <list>
 #include <optional>
 #include <string>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -118,6 +119,13 @@ private:
         bool updateCheck; ///< nextFetchTime is a check of an object that has been fetched for updates at its origin, not its first fetch
     };
 
+    /** Bring the first fetch of an object that a replacement manifest keeps in line with the earliestFetchTime and latestFetchTime that the
+     *  replacement gives it: an object that has not been fetched, nor is being fetched, is fetched when its entry now says, and an object
+     *  that was left out of the schedule because its latestFetchTime had passed is put back into it when the replacement moves that time on.
+     *  The caller holds m_objectManifestMutex.
+     */
+    void rescheduleFirstFetch(const std::shared_ptr<reftools::mbstf::Object> &object);
+
     std::string generateUUID();
 
     /** The keepUpdatedInterval of an object of the manifest that the MBSTF acts on, in seconds, if there is one. */
@@ -132,6 +140,8 @@ private:
     std::unique_ptr<std::recursive_mutex> m_objectManifestMutex;
     reftools::mbstf::ObjectManifest  m_objectManifest;
     std::map<reftools::mbstf::Object*, ObjectMetadataCache> m_objectMetadataCache;
+    /// The objects of the manifest that were left out of m_objectMetadataCache because their latestFetchTime had passed, and have not been fetched.
+    std::set<const reftools::mbstf::Object*> m_notScheduled;
     std::shared_ptr<ObjectStore::Object> m_manifestFile;
     bool m_objectStreamingMode;
     std::optional<std::chrono::milliseconds> m_distributionOffset;

@@ -76,7 +76,11 @@ ObjectManifestHandler::ObjectManifestHandler(const std::shared_ptr<ObjectStore::
         if (!obj || !obj.value()) continue;
         auto fetch_time = now;
         auto &lft = obj.value()->getLatestFetchTime();
-        if (lft && fetch_time >= iso8601_utc_str_to_time_point(lft.value())) continue;
+        if (lft && fetch_time >= iso8601_utc_str_to_time_point(lft.value())) {
+            /* kept apart, so that a replacement manifest that moves the latestFetchTime on can have the object fetched */
+            m_notScheduled.insert(obj.value().get());
+            continue;
+        }
         auto &eft = obj.value()->getEarliestFetchTime();
         if (eft) {
             auto eft_dt = iso8601_utc_str_to_time_point(eft.value());
@@ -209,10 +213,12 @@ bool ObjectManifestHandler::update(const std::shared_ptr<ObjectStore::Object> &n
                 object_store->removeObject(metadata->objectId());
             }
             m_objectMetadataCache.erase(old_it->value().get());
+            m_notScheduled.erase(old_it->value().get());
             to_del.push_back(*old_it);
         } else {
             /* object same or update */
             (*old_it->value()) = std::move(*new_it->value());
+            rescheduleFirstFetch(old_it->value());
             new_manifest.removeObjects(*new_it);
             updateCheckOfFetchedObject(old_it->value());
         }
@@ -263,6 +269,29 @@ void ObjectManifestHandler::startedFetch(const PullObjectIngester::IngestItem &i
         if (obj_cache_it != m_objectMetadataCache.end()) {
             obj_cache_it->second.beenRequested = true;
         }
+    }
+}
+
+void ObjectManifestHandler::rescheduleFirstFetch(const std::shared_ptr<Object> &object)
+{
+    // A replacement manifest holds for the objects it keeps: the first fetch of an object is no sooner than the earliestFetchTime that it gives now,
+    // and an object left out of the schedule because its latestFetchTime had passed is fetched when the replacement moves that time on.
+    // Basis: 3GPP TS 26.517 V19.3.0, clause 6.1.2.
+    auto first_fetch = datetime_type::clock::now();
+    const auto &lft = object->getLatestFetchTime();
+    if (lft && first_fetch >= iso8601_utc_str_to_time_point(lft.value())) return; /* no first fetch is left */
+    const auto &eft = object->getEarliestFetchTime();
+    if (eft) {
+        auto eft_dt = iso8601_utc_str_to_time_point(eft.value());
+        if (first_fetch < eft_dt) first_fetch = eft_dt;
+    }
+
+    auto cache_it = m_objectMetadataCache.find(object.get());
+    if (cache_it != m_objectMetadataCache.end()) {
+        /* an object that is being fetched, or has been fetched and is checked for updates, is not given a first fetch again */
+        if (!cache_it->second.beenRequested && !cache_it->second.updateCheck) cache_it->second.nextFetchTime = first_fetch;
+    } else if (m_notScheduled.erase(object.get()) > 0) {
+        m_objectMetadataCache.insert(std::make_pair(object.get(), ObjectMetadataCache{first_fetch, false, false}));
     }
 }
 
