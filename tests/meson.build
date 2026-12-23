@@ -189,3 +189,8 @@ test('test_availability_start_delivery',
 test('test_access_token_at_nmbstf_distsession',
     executable('testAccessTokenAtNmbstfDistsession', 'test_500cee196976_fddd8d47ca06_access_token_at_nmbstf_distsession.cc', install:false, dependencies : [dependency('openssl'), dependency('libcurl')]),
     args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object Distribution Method: the tunnel endpoint of the MB-UPF may have an IPv6 address alone, see the test's own file comment.
+test('test_mbupf_tunnel_address_ipv6_object_session',
+    executable('testMbUpfTunAddrIpv6ObjectSession', 'test_2f47db13a5f6_mbUpfTunAddr_ipv6_object_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')

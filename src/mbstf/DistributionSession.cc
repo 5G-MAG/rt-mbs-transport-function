@@ -655,17 +655,21 @@ const std::optional<std::shared_ptr<TunnelAddress>> &DistributionSession::getTun
     return dist_session->getMbUpfTunAddr();
 }
 
-const std::optional<std::string> &DistributionSession::getTunnelAddr() const
+std::optional<std::string> DistributionSession::getTunnelAddr() const
 {
     std::shared_ptr<CreateReqData> create_req_data = distributionSessionReqData();
     std::shared_ptr<DistSession> dist_session = create_req_data->getDistSession();
     std::optional<std::shared_ptr<TunnelAddress> > mb_upf_tun_addr = dist_session->getMbUpfTunAddr();
     if (mb_upf_tun_addr.has_value()) {
-        return mb_upf_tun_addr.value()->getIpv4Addr();
+        // A tunnel endpoint that has only an IPv6 address is still a tunnel endpoint: the object methods send through it as the packet methods do.
+        // Basis: 3GPP TS 29.571 V19.8.0, clause 5.2.4.22.
+        const auto &ipv4_addr = mb_upf_tun_addr.value()->getIpv4Addr();
+        if (ipv4_addr) return ipv4_addr;
+        const auto &ipv6_addr = mb_upf_tun_addr.value()->getIpv6Addr();
+        if (ipv6_addr && ipv6_addr.value()) return *ipv6_addr.value();
     }
 
-    static const std::optional<std::string> empty = std::nullopt;
-    return empty;
+    return std::nullopt;
 }
 
 in_port_t DistributionSession::getTunnelPortNumber() const

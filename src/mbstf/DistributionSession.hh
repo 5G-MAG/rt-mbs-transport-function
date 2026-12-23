@@ -112,7 +112,8 @@ public:
     const SsmPort getSsmPort() const;
     uint64_t getTSI() const;
     const std::optional<std::shared_ptr<reftools::mbstf::TunnelAddress>> &getTunnel() const;
-    const std::optional<std::string> &getTunnelAddr() const;
+    /** The address of the tunnel endpoint of the MB-UPF as text: its IPv4 address, or its IPv6 address when it has no IPv4 one. */
+    std::optional<std::string> getTunnelAddr() const;
     in_port_t getTunnelPortNumber() const;
     uint32_t getRateLimit() const;
     std::optional<BitRate> getMbr() const;
