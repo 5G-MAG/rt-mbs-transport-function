@@ -1,0 +1,80 @@
+#ifndef MBSTF_ADMISSION_CONTROL_HH
+#define MBSTF_ADMISSION_CONTROL_HH
+/******************************************************************************
+ * 5G-MAG Reference Tools: MBS Transport Function: the limits that turn requests of the Nmbstf-distsession API away
+ ******************************************************************************
+ * License: 5G-MAG Public License v1
+ *
+ * Licensed under the License terms and conditions for use, reproduction, and
+ * distribution of 5G-MAG software (the "License").  You may not use this file
+ * except in compliance with the License.  You may obtain a copy of the License at
+ * https://www.5g-mag.com/reference-tools.  Unless required by applicable law or
+ * agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied.
+ *
+ * See the License for the specific language governing permissions and limitations
+ * under the License.
+ */
+
+#include <chrono>
+#include <cstddef>
+#include <optional>
+
+#include "common.hh"
+
+MBSTF_NAMESPACE_START
+
+/** Two limits, neither of which is set unless the configuration sets it (mbstf.maxDistributionSessions and mbstf.maxRequestRate), that let the
+ * MBSTF refuse a request when it would be overloaded: a request for a Distribution Session when the MBSTF holds as many as the limit is answered
+ * with 503 and the cause NF_SERVICE_CONGESTION, and a request over the number of requests of a second that the limit gives is answered with 429 and
+ * the cause NF_SERVICE_CONGESTION_RISK. The specification leaves the choice of when an NF is overloaded to the NF, so the limits are the operator's.
+ * Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1.
+ */
+class AdmissionControl {
+public:
+    using clock = std::chrono::steady_clock;
+
+    /** The number of Distribution Sessions that the MBSTF holds at most; none is no limit. */
+    static void maxDistributionSessions(const std::optional<std::size_t> &limit) { s_maxSessions = limit; }
+    static const std::optional<std::size_t> &maxDistributionSessions() { return s_maxSessions; }
+
+    /** The number of requests of the API that are taken in a second at most; none is no limit. */
+    static void maxRequestRate(const std::optional<unsigned> &limit) { s_maxRate = limit; s_windowCount = 0; s_windowStart.reset(); }
+    static const std::optional<unsigned> &maxRequestRate() { return s_maxRate; }
+
+    /** @return true when a Distribution Session can no longer be taken: the limit is set and the MBSTF holds that many. */
+    static bool sessionLimitReached(std::size_t sessions_held)
+    {
+        return s_maxSessions && sessions_held >= *s_maxSessions;
+    }
+
+    /** Counts a request that arrives at @p now.
+     *
+     * The requests are counted in windows of a second, each starting with the first request after the one before has ended.
+     *
+     * @return true when the request is over the limit of the window.
+     */
+    static bool requestRateExceeded(const clock::time_point &now)
+    {
+        if (!s_maxRate) return false;
+        if (!s_windowStart || now - *s_windowStart >= std::chrono::seconds(1) || now < *s_windowStart) {
+            s_windowStart = now;
+            s_windowCount = 0;
+        }
+        s_windowCount++;
+        return s_windowCount > *s_maxRate;
+    }
+
+private:
+    static inline std::optional<std::size_t> s_maxSessions;
+    static inline std::optional<unsigned> s_maxRate;
+    static inline std::optional<clock::time_point> s_windowStart;
+    static inline unsigned s_windowCount = 0;
+};
+
+MBSTF_NAMESPACE_STOP
+
+/* vim:ts=8:sts=4:sw=4:expandtab:
+ */
+#endif /* MBSTF_ADMISSION_CONTROL_HH */

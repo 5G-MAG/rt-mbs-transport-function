@@ -214,3 +214,8 @@ test('test_dash_availability_times',
 test('test_server_failure_causes',
     executable('testServerFailureCauses', 'test_1279e15560da_server_failure_causes.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# Nmbstf-distsession: the limits that turn requests away when the MBSTF would be overloaded, 503 and 429 (TS 29.500 clauses 5.2.7.2 and 6.4.2.1), see the test's own file comment.
+test('test_overload_limits',
+    executable('testOverloadLimits', 'test_1279e15560da_overload_limits.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

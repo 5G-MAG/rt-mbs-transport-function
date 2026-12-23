@@ -32,6 +32,7 @@
 
 #include "common.hh"
 #include "mbstf-version.h"
+#include "AdmissionControl.hh"
 #include "App.hh"
 #include "Controller.hh"
 #include "DistributionSession.hh"
@@ -251,6 +252,24 @@ bool Context::parseConfig()
                         maxConcurrentPullIngesters = static_cast<size_t>(value);
                     } else {
                         throw std::out_of_range("Bad configuration node at mbstf.maxConcurrentPullIngesters");
+                    }
+                } else if (mbstf_key == "maxDistributionSessions" || mbstf_key == "maxRequestRate") {
+                    /* the limits with which requests are turned away when the MBSTF would be overloaded; see AdmissionControl.hh */
+                    Open5GSYamlIter limit_iter(mbstf_iter);
+                    if (limit_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf." + mbstf_key);
+                    std::string num_val(limit_iter.value());
+                    size_t idx = 0;
+                    long value = 0;
+                    try {
+                        value = std::stol(num_val, &idx);
+                    } catch (const std::logic_error &) {
+                        throw std::out_of_range("Bad configuration value at mbstf." + mbstf_key);
+                    }
+                    if (idx != num_val.size() || value < 1) throw std::out_of_range("Bad configuration value at mbstf." + mbstf_key);
+                    if (mbstf_key == "maxDistributionSessions") {
+                        AdmissionControl::maxDistributionSessions(static_cast<size_t>(value));
+                    } else {
+                        AdmissionControl::maxRequestRate(static_cast<unsigned>(value));
                     }
                 } else if (mbstf_key == "minimumObjectExpiry") {
                     Open5GSYamlIter expiry_iter(mbstf_iter);

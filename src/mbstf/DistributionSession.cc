@@ -31,6 +31,7 @@
 
 // App header includes
 #include "common.hh"
+#include "AdmissionControl.hh"
 #include "App.hh"
 #include "BitRate.hh"
 #include "Context.hh"
@@ -266,6 +267,16 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                     ogs_error("Unsupported API version [%s]", api_version.c_str());
                     ogs_assert(true == NfServer::sendError(stream, ProblemCause::INVALID_API, 0, message, app_meta,
                                                            api, "Unsupported API version"));
+                    return true;
+                }
+
+                /* A request over the configured rate is turned away before any of it is read.
+                   Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+                if (AdmissionControl::requestRateExceeded(AdmissionControl::clock::now())) {
+                    static const char *err = "The number of requests of a second that the Nmbstf-distsession service takes is exceeded";
+                    ogs_error("%s", err);
+                    ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_SERVICE_CONGESTION_RISK, 0, message, app_meta,
+                                                           api, "Too Many Requests", err));
                     return true;
                 }
 
@@ -1254,6 +1265,15 @@ void DistributionSession::_apiSessionCreate(Open5GSSBIStream &stream, Open5GSSBI
                            const NfServer::AppMetadata &app_meta)
 {
     /* static method */
+    /* The MBSTF that holds as many Distribution Sessions as it is set to hold takes no more.
+       Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+    if (AdmissionControl::sessionLimitReached(App::self().context()->distributionSessions.size())) {
+        static const char *err = "The MBSTF holds as many Distribution Sessions as it is set to hold";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_SERVICE_CONGESTION, 1, message, app_meta, api,
+                                                "Service Unavailable", err));
+        return;
+    }
     /* A body in a coding this NF cannot decode is refused before it is read, so the
        encoded octets never reach the JSON parser and get blamed on the document. */
     if (NfServer::refuseUnsupportedContentCoding(request, stream, 1, message, app_meta, api)) return;

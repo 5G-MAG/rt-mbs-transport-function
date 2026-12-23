@@ -326,6 +326,12 @@ mbstf:
     # endpoint "http://{address}:{port}/time"). The time is that of the clock of the host. The clause requires the timing source of the MBS AS to be
     # synchronised to the wallclock that NR SIB9 gives where both are offered, so keep the clock of the host to that wallclock (NTP or PTP on the host).
     # The clients learn the endpoint from the MBSF (timeServiceEndpoints of the Time Synchronization Parameters, TS 26.517 clause 5.2.11).
+    # Limits that let the MBSTF turn requests of the Nmbstf-distsession API away when it would be overloaded (TS 29.500 clause 6.4.2.1). Neither is
+    # set by default, and then no request is turned away. maxDistributionSessions is the number of Distribution Sessions that the MBSTF holds at
+    # most: a request to create one more is answered 503 with the cause NF_SERVICE_CONGESTION. maxRequestRate is the number of requests of the API
+    # that are taken in a second at most (counted in windows of a second): a request over it is answered 429 with the cause NF_SERVICE_CONGESTION_RISK.
+    #maxDistributionSessions: 200
+    #maxRequestRate: 100
     # The earliest File@Expires announced in the FDT, counted from when an object is sent. An origin that
     # sends an object already expired (Cache-Control max-age below Age) would otherwise have it announced
     # expired, and the MBS Client would not cache it. A carousel object is announced for at least twice its
