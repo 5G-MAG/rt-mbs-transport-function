@@ -31,6 +31,7 @@
 #include "common.hh"
 #include "MbsAsResponse.hh"
 #include "MbsAsServer.hh"
+#include "MbsAsTimeService.hh"
 
 MBSTF_NAMESPACE_START
 
@@ -107,6 +108,10 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
         reply.headers.emplace_back("Allow", "GET, HEAD");
         return answer(reply);
     }
+
+    // The MBS AS hosts a time service, which the MBS Client may use to synchronise its clock.
+    // Basis: 3GPP TS 26.502 V19.6.0, clause 4.2.7.
+    if (request_url == mbsas::timeservice::path()) return answer(mbsas::timeservice::respond(http_method, std::chrono::system_clock::now()));
 
     std::string session_id, path;
     std::shared_ptr<const RepairObjectStore::Object> object;

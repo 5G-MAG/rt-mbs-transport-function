@@ -320,6 +320,11 @@ mbstf:
     # drops its oldest objects first, after which a request for such an object is answered 404.
     #repairRetentionSeconds: 3600
     #repairMaxOctetsPerSession: 536870912
+    # The MBS AS also hosts the time service of TS 26.502 clause 4.2.7, so that an MBS Client without NR SIB9 can synchronise its clock: a GET of
+    # {base URL}/time answers the current UTC date and time as an xs:dateTime (the scheme urn:mpeg:dash:utc:http-xsdate:2014 of TS 26.517 clause C.3,
+    # endpoint "http://{address}:{port}/time"). The time is that of the clock of the host. The clause requires the timing source of the MBS AS to be
+    # synchronised to the wallclock that NR SIB9 gives where both are offered, so keep the clock of the host to that wallclock (NTP or PTP on the host).
+    # The clients learn the endpoint from the MBSF (timeServiceEndpoints of the Time Synchronization Parameters, TS 26.517 clause 5.2.11).
     # The earliest File@Expires announced in the FDT, counted from when an object is sent. An origin that
     # sends an object already expired (Cache-Control max-age below Age) would otherwise have it announced
     # expired, and the MBS Client would not cache it. A carousel object is announced for at least twice its

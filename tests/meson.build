@@ -199,3 +199,8 @@ test('test_mbupf_tunnel_address_ipv6_object_session',
 test('test_notification_receiver_unknown_subscription',
     executable('testNotificationReceiverUnknownSubscription', 'test_b0fd40ee24e8_notification_receiver_unknown_subscription.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# The co-located MBS AS hosts a time service: GET /time answers the current UTC date and time as an xs:dateTime, see the test's own file comment.
+test('test_mbs_as_time_service',
+    executable('testMbsAsTimeService', 'test_4366faedc989_32446092d092_mbs_as_time_service.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
