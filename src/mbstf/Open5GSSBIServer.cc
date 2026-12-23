@@ -25,6 +25,7 @@
 
 #include "common.hh"
 #include "App.hh"
+#include "ServerFailure.hh"
 #include "TimerFunc.hh"
 #include "Open5GSEvent.hh"
 #include "Open5GSTimer.hh"
@@ -63,12 +64,14 @@ void Open5GSSBIServer::ogsSBIServerAdvertise(ogs_sockaddr_t *addr) {
 bool Open5GSSBIServer::sendError(Open5GSSBIStream &stream, int status_code, std::optional<Open5GSSBIMessage> message,
                                  const char *reason, const char *value)
 {
+    AnsweredStream::record(stream.ogsSBIStream());
     return ogs_sbi_server_send_error(stream.ogsSBIStream(), status_code, message.has_value()?message->ogsSBIMessage():nullptr, reason, value, nullptr);
 }
 
 bool Open5GSSBIServer::sendResponse(Open5GSSBIStream &stream, Open5GSSBIResponse &response)
 {
     response.setOwner(false); // ogs_sbi_response is being passed to ogs_sbi_server now
+    AnsweredStream::record(stream.ogsSBIStream());
     return ogs_sbi_server_send_response(stream.ogsSBIStream(), response.ogsSBIResponse());
 }
 

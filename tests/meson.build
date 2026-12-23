@@ -209,3 +209,8 @@ test('test_mbs_as_time_service',
 test('test_dash_availability_times',
     executable('testDashAvailabilityTimes', 'test_45b011288537_20cb20d979e8_37ae5c4c16e8_dash_availability_times.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Nmbstf-distsession: a request that fails with an exception no handler caught is answered with 500 and a cause (TS 29.500 clause 5.2.7.2), see the test's own file comment.
+test('test_server_failure_causes',
+    executable('testServerFailureCauses', 'test_1279e15560da_server_failure_causes.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
