@@ -259,6 +259,14 @@ mbstf:
     distSessionAPI:
       - addr: 127.0.0.62
         port: 7777
+    # OAuth 2.0 access tokens (TS 33.501 clause 13.4.1, TS 29.500 clause 6.7.3, TS 29.581 clause 6.1.9). Off unless set. With require_token the MBSTF rejects a
+    # request to the Nmbstf-distsession API that has no valid access token, with 401 (no token or an invalid one) or 403 (not the audience, or the scope
+    # nmbstf-distsession is missing) and the WWW-Authenticate challenge. It checks the ES256 signature with the public key (or the certificate) of the NRF, a
+    # PEM file, and stops at start if it is set to require a token and the key cannot be used. The check is that of the Open5GS SBI library, the NRF's too.
+    #oauth2:
+    #  require_token: true
+    #  issuer: 5a0e0d8a-0000-4000-8000-000000000001                   # the NF instance id of the NRF
+    #  issuer_public_key: @sysconfdir@/open5gs/oauth2/nrf-ec-public.pem
     # Unicast packet ingest (the Packet Distribution Method; any UDP payload, not only RTP). With port 0 each Distribution Session listens on an
     # ephemeral port of its own. With a non-zero port, one socket on that address and port serves every unicast
     # session, and the sessions are told apart by the source address and port of the Application Provider's tunnel
