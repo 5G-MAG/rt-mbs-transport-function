@@ -15,7 +15,9 @@
  * received (Curl::getFirstByteTime(), against a local HTTP server that is slow to answer), and the two settings, which the configuration
  * keys mbstf.manifestHandler.distributionOffset and mbstf.manifestHandler.cleanUpTime give. The specification does not say where the
  * offset and the clean-up time are configured, so they are settings of the MBSTF; none is an offset of zero and no end of availability.
- * An object whose availability a presentation manifest gives (the DASH MPD) keeps the times of the manifest.
+ * An object whose availability a presentation manifest gives (the DASH MPD) is dated with the offset from that time if it is later than the first
+ * byte, and with the clean-up time from the first byte; without the settings it keeps the times of the manifest (case 37ae5c4c16e8 and the
+ * DASH handler are in test_45b011288537_20cb20d979e8_37ae5c4c16e8_dash_availability_times.cc).
  *
  * With --old-behaviour the stand-in of the code before these cases is used: the item's own times alone, no first-byte time and the two
  * keys ignored, to show that the checks fail then.
@@ -114,7 +116,7 @@ static void the_times_are_worked_out_from_the_first_byte()
     check(!start2 && !end2, "an item with neither keeps the object without availability times");
 }
 
-static void a_presentation_manifest_keeps_its_times()
+static void a_presentation_manifest_gives_the_base_of_the_offset()
 {
     const time_type first_byte = std::chrono::system_clock::now();
     const time_type mpd_start = first_byte + 20s;
@@ -124,13 +126,13 @@ static void a_presentation_manifest_keeps_its_times()
                                         false, mpd_start, mpd_end);
     item.distributionOffset(2000ms).cleanUpTime(300000ms);
     auto [start, end] = times_at_ingest(item, first_byte);
-    check(start && *start == mpd_start, "the availability start time that the DASH MPD gives is kept, the offset is not added to it");
-    check(end && *end == mpd_end, "the availability end time that the DASH MPD gives is kept, the clean-up time is not used");
+    check(start && *start == mpd_start + 2s, "the availability start time that the DASH MPD gives is the base of the distribution offset when it is later than the first byte");
+    check(end && *end == first_byte + 300s, "the availability end time is the first byte plus the clean-up time, which is configured, and not the time that the DASH MPD gives");
 
     PullObjectIngester::IngestItem dash_only("obj6", "http://127.0.0.1/seg6.m4s", "acq6", std::nullopt, std::nullopt, std::nullopt, false, false,
                                              false, mpd_start, std::nullopt);
     auto [start3, end3] = times_at_ingest(dash_only, first_byte);
-    check(start3 && *start3 == mpd_start && !end3, "an item of a DASH MPD without an availability end time keeps none");
+    check(start3 && *start3 == mpd_start && !end3, "an item of a DASH MPD without the settings and without an availability end time keeps the start time of the MPD and has no end");
 }
 
 static void copies_of_an_item_keep_the_settings()
@@ -349,7 +351,7 @@ int main(int argc, char **argv)
     initialise_logging();
 
     the_times_are_worked_out_from_the_first_byte();
-    a_presentation_manifest_keeps_its_times();
+    a_presentation_manifest_gives_the_base_of_the_offset();
     copies_of_an_item_keep_the_settings();
     the_first_byte_is_when_the_response_starts();
     the_settings_are_read();

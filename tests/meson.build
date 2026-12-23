@@ -204,3 +204,8 @@ test('test_notification_receiver_unknown_subscription',
 test('test_mbs_as_time_service',
     executable('testMbsAsTimeService', 'test_4366faedc989_32446092d092_mbs_as_time_service.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Segment streaming operating mode: the objects of a DASH MPD are dated with the configured distribution offset and clean-up time, see the test's own file comment.
+test('test_dash_availability_times',
+    executable('testDashAvailabilityTimes', 'test_45b011288537_20cb20d979e8_37ae5c4c16e8_dash_availability_times.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')

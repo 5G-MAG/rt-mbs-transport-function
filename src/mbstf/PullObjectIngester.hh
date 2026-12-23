@@ -101,13 +101,14 @@ public:
         const std::optional<time_type> &availabilityEndTime() const { return m_availabilityEndTime; };
         IngestItem &availabilityEndTime(const std::optional<time_type> &val) { m_availabilityEndTime = val; return *this; };
 
-        /** How long after the reception of the first byte of the object it becomes available to the MBS Client, for an item that has no
-         * availability start time of its own (a presentation manifest that signals none). None leaves the object without a start time.
+        /** How long after the reception of the first byte of the object it becomes available to the MBS Client; when the item has an availability
+         * start time of its own (a DASH MPD gives one) the offset is counted from that time if it is later. None leaves the availability start time
+         * that the item has, or none.
          * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
         const std::optional<std::chrono::milliseconds> &distributionOffset() const { return m_distributionOffset; };
         IngestItem &distributionOffset(const std::optional<std::chrono::milliseconds> &val) { m_distributionOffset = val; return *this; };
-        /** How long after the reception of the first byte of the object it is no longer available to the MBS Client, for an item that has no
-         * availability end time of its own. None leaves the object without an end time. */
+        /** How long after the reception of the first byte of the object it is no longer available to the MBS Client, in place of an availability
+         * end time of the item's own. None leaves the availability end time that the item has, or none. */
         const std::optional<std::chrono::milliseconds> &cleanUpTime() const { return m_cleanUpTime; };
         IngestItem &cleanUpTime(const std::optional<std::chrono::milliseconds> &val) { m_cleanUpTime = val; return *this; };
 

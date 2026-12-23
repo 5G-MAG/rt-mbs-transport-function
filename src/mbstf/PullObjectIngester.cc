@@ -12,6 +12,7 @@
  */
 #include "ogs-sbi.h" // include before "common.hh" to get correct logging domain
 
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -116,14 +117,15 @@ PullObjectIngester::IngestItem::IngestItem(IngestItem &&other)
 std::pair<std::optional<PullObjectIngester::time_type>, std::optional<PullObjectIngester::time_type>>
 PullObjectIngester::availabilityTimesAtIngest(const IngestItem &item, const time_type &first_byte_received)
 {
-    /* The availability of an object that no presentation manifest dates is worked out from the reception of its first byte.
+    /* The configured offset and clean-up time date the object from its first byte, from the time that a presentation manifest (the DASH MPD) gives for it if that is later.
        Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
     std::optional<time_type> start = item.availabilityStartTime();
     std::optional<time_type> end = item.availabilityEndTime();
-    if (!start && item.distributionOffset()) {
-        start = first_byte_received + std::chrono::duration_cast<time_type::duration>(*item.distributionOffset());
+    if (item.distributionOffset()) {
+        const time_type base = start ? std::max(*start, first_byte_received) : first_byte_received;
+        start = base + std::chrono::duration_cast<time_type::duration>(*item.distributionOffset());
     }
-    if (!end && item.cleanUpTime()) {
+    if (item.cleanUpTime()) {
         end = first_byte_received + std::chrono::duration_cast<time_type::duration>(*item.cleanUpTime());
     }
     return std::make_pair(start, end);

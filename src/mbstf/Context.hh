@@ -211,13 +211,13 @@ public:
          */
         std::optional<std::chrono::milliseconds> manifestRepetitionRate = std::nullopt;
         /** The distribution offset of the segment streaming operating mode (mbstf.manifestHandler.distributionOffset): the time after the
-         * reception of the first byte of an object at which the object is available to the MBS Client, for an object whose availability is not
-         * signalled in a presentation manifest. None is an offset of zero.
+         * reception of the first byte of an object at which the object is available to the MBS Client (counted from the time that a DASH MPD gives
+         * for the object, if that is later). None is an offset of zero, and for an object of a DASH MPD the time that the MPD gives.
          * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
         std::optional<std::chrono::milliseconds> distributionOffset = std::nullopt;
         /** The clean-up time of the segment streaming operating mode (mbstf.manifestHandler.cleanUpTime): the time after the reception of the
-         * first byte of an object at which the object is no longer available, for an object whose availability is not signalled in a
-         * presentation manifest. None gives the object no availability end time.
+         * first byte of an object at which the object is no longer available, in place of the time that a DASH MPD gives. None gives the object
+         * no availability end time, and for an object of a DASH MPD the time that the MPD gives.
          * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
         std::optional<std::chrono::milliseconds> cleanUpTime = std::nullopt;
     } manifestGlobals; //< ManifestHandler global configuration (can be overridden by ManifestHandler implement specific config)

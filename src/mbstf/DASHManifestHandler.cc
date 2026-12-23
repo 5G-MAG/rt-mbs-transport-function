@@ -65,9 +65,13 @@ static void __tidy_config() {
 
 static std::chrono::milliseconds __get_repetition_rate() {
     std::optional<std::chrono::milliseconds> streaming_rate;
-    auto &context = App::self().context();
-    if (context && context->manifestGlobals.manifestRepetitionRate) {
-        streaming_rate = context->manifestGlobals.manifestRepetitionRate;
+    try {
+        auto &context = App::self().context();
+        if (context && context->manifestGlobals.manifestRepetitionRate) {
+            streaming_rate = context->manifestGlobals.manifestRepetitionRate;
+        }
+    } catch (const std::runtime_error &) {
+        /* no application, so no streaming options either: the handler's own rate and then the default apply */
     }
     return manifestRepetitionRate(g_config.mpdRepetitionRate, streaming_rate);
 }
@@ -101,6 +105,8 @@ DASHManifestHandler::DASHManifestHandler(const std::shared_ptr<ObjectStore::Obje
     ,m_mpd(ingest_manifest(object))
     ,m_manifest(object)
     ,m_refreshMpd(false)
+    ,m_distributionOffset()
+    ,m_cleanUpTime()
 {
     addMPDRefreshToExtraPullObjects();
 
@@ -118,6 +124,14 @@ DASHManifestHandler::~DASHManifestHandler()
     m_mpd.minimumUpdatePeriod(std::nullopt); // no more updates
 }
 
+void DASHManifestHandler::streamingTimes(const std::optional<std::chrono::milliseconds> &distribution_offset,
+                                         const std::optional<std::chrono::milliseconds> &clean_up_time)
+{
+    std::lock_guard<std::recursive_mutex> guard(m_mpdMutex);
+    m_distributionOffset = distribution_offset;
+    m_cleanUpTime = clean_up_time;
+}
+
 std::pair<ManifestHandler::time_type, ManifestHandler::ingest_list> DASHManifestHandler::nextIngestItems()
 {
     std::list<PullObjectIngester::IngestItem> ingest_items;
@@ -129,12 +143,25 @@ std::pair<ManifestHandler::time_type, ManifestHandler::ingest_list> DASHManifest
        both comparisons test against "" and m_refreshMpd is never set, so a re-fetched MPD is
        ingested without the handler being told its own manifest changed. */
     std::string manifest_url;
+    std::optional<std::chrono::milliseconds> distribution_offset;
+    std::optional<std::chrono::milliseconds> clean_up_time;
     {
         /* m_manifest is replaced by update() on another thread, under this mutex. */
         std::lock_guard<std::recursive_mutex> guard(m_mpdMutex);
         if (m_manifest) manifest_url = m_manifest->second.getFetchedUrl();
+        distribution_offset = m_distributionOffset;
+        clean_up_time = m_cleanUpTime;
     }
     time_type fetch_time;
+
+    /* The times of the MPD are the base of the configured ones: an object is dated from its first byte, or from its time in the MPD if that is later,
+       with the distribution offset, and a media segment, which is sent once, is given its end of availability by the clean-up time from its first byte.
+       The MPD and the initialisation segments are sent again and again, so they are not to end. Unset settings leave the times of the MPD.
+       Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
+    auto dateIngestItem = [&](PullObjectIngester::IngestItem &item, bool sent_again) {
+        item.distributionOffset(distribution_offset);
+        if (!sent_again) item.cleanUpTime(clean_up_time);
+    };
 
     std::list<SegmentEntry> media_segments;
     {
@@ -218,6 +245,7 @@ std::pair<ManifestHandler::time_type, ManifestHandler::ingest_list> DASHManifest
         // item's fetch deadline above, so it is passed twice for two different purposes.
         ingest_items.back().availabilityStartTime(first_media_segment.availabilityStartTime())
                            .availabilityEndTime(first_media_segment.availabilityEndTime());
+        dateIngestItem(ingest_items.back(), first_media_segment.keepAfterSend());
         removeExtraPullObjectsEntry(first_media_segment);
         if (media_segment_urls.find(segment_url) != media_segment_urls.end()) m_sentSegmentUrls.insert(segment_url);
 
@@ -243,6 +271,7 @@ std::pair<ManifestHandler::time_type, ManifestHandler::ingest_list> DASHManifest
             }
             ingest_items.back().availabilityStartTime(it->availabilityStartTime())
                                .availabilityEndTime(it->availabilityEndTime());
+            dateIngestItem(ingest_items.back(), it->keepAfterSend());
             if (it->segmentURL() == manifest_url) m_refreshMpd = true;
         }
     }

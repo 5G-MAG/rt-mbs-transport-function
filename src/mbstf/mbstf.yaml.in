@@ -209,7 +209,8 @@ sbi:
 #   playlist, the objects of an object manifest) is available to the MBS Client from the reception of the first byte of the object at the
 #   MBSTF plus the distributionOffset, and is no longer available from the reception of the first byte plus the cleanUpTime. They give
 #   the File@Expires and the Cache-Control@Expires of the object in the FDT. The format is that of manifestRepetitionRate.
-#   The objects of a DASH MPD have the availability start and end times that the MPD gives them.
+#   An object of a DASH MPD has the availability start and end times that the MPD gives it, unless distributionOffset or cleanUpTime is set: distributionOffset is then added
+#   to its start time (or to its first byte if that is later), and cleanUpTime gives the end of a media segment.
 #   Omitting distributionOffset is an offset of zero, and omitting cleanUpTime gives the objects no end of availability.
 #
 # <DASH Manifest Handler streaming options>

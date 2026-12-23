@@ -31,6 +31,7 @@
 #include "Event.hh"
 #include "App.hh"
 #include "Context.hh"
+#include "DASHManifestHandler.hh"
 #include "HLSManifestHandler.hh"
 #include "ManifestHandlerFactory.hh"
 #include "ObjectController.hh"
@@ -129,14 +130,17 @@ bool ObjectStreamingController::includeManifest()
 
 void ObjectStreamingController::configureManifestHandler(ManifestHandler &manifest_handler)
 {
-    // The objects of a segment stream whose manifest does not date them (an explicit object manifest, HLS) are dated from their first byte, with the configured times.
+    // The objects of a segment stream are dated from their first byte, with the configured times (an explicit object manifest, HLS and the DASH MPD,
+    // whose own times are the base of the offset).
     // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
     auto *object_manifest_hndlr = dynamic_cast<ObjectManifestHandler*>(&manifest_handler);
     auto *hls_hndlr = dynamic_cast<HLSManifestHandler*>(&manifest_handler);
-    if (!object_manifest_hndlr && !hls_hndlr) return;
+    auto *dash_hndlr = dynamic_cast<DASHManifestHandler*>(&manifest_handler);
+    if (!object_manifest_hndlr && !hls_hndlr && !dash_hndlr) return;
     const auto times = streamingTimes();
     if (object_manifest_hndlr) object_manifest_hndlr->objectStreamingMode(true, times.first, times.second);
     if (hls_hndlr) hls_hndlr->streamingTimes(times.first, times.second);
+    if (dash_hndlr) dash_hndlr->streamingTimes(times.first, times.second);
 }
 
 std::pair<std::optional<std::chrono::milliseconds>, std::optional<std::chrono::milliseconds> > ObjectStreamingController::streamingTimes() const
