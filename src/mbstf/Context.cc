@@ -112,7 +112,7 @@ bool Context::parseConfig()
             while (mbstf_iter.next()) {
                 std::string mbstf_key(mbstf_iter.key());
                 if (mbstf_key == "sbi" || mbstf_key == "service_name" || mbstf_key == "discovery" ||
-                    mbstf_key == "default") {
+                    mbstf_key == "default" || mbstf_key == "oauth2") {
                     // Handled by SBI config parser
                 } else if (mbstf_key == "serverResponseCacheControl") {
                     Open5GSYamlIter cc_array(mbstf_iter);

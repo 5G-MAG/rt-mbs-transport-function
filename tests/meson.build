@@ -178,3 +178,9 @@ test('test_hls_entry_point',
 test('test_availability_start_delivery',
     executable('testAvailabilityStartDelivery', 'test_37ae5c4c16e8_availability_start_delivery.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# open5gs-mbstfd with the oauth2 section: the Nmbstf-distsession API accepts a request without an access token unless told to require one, then checks the token
+# (signature, issuer, expiry, audience, the scope of the API) and answers 401 or 403 as TS 29.500 clause 6.7.3 says, see the test's own file comment.
+test('test_access_token_at_nmbstf_distsession',
+    executable('testAccessTokenAtNmbstfDistsession', 'test_500cee196976_fddd8d47ca06_access_token_at_nmbstf_distsession.cc', install:false, dependencies : [dependency('openssl'), dependency('libcurl')]),
+    args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

@@ -32,6 +32,7 @@
 
 // App header includes
 #include "common.hh"
+#include "AccessToken.hh"
 #include "App.hh"
 #include "MBSTFNetworkFunction.hh"
 #include "MBSTFEventHandler.hh"
@@ -153,7 +154,14 @@ bool Open5GSNetworkFunction::configureLoggingDomain()
 bool Open5GSNetworkFunction::sbiParseConfig(const char *app_section, const char *nrf_section, const char *scp_section)
 {
     if (ogs_app_parse_local_conf(app_section) != OGS_OK) return false;
-    return ogs_sbi_context_parse_config(app_section, nrf_section, scp_section) == OGS_OK;
+    if (ogs_sbi_context_parse_config(app_section, nrf_section, scp_section) != OGS_OK) return false;
+    /* An MBSTF that is set to require an access token needs the key of the NRF to check one with, and is refused at start without it. */
+    const std::string token_problem = accesstoken::configProblem(app_section);
+    if (!token_problem.empty()) {
+        ogs_error("%s", token_problem.c_str());
+        return false;
+    }
+    return true;
 }
 
 static int server_cb(ogs_sbi_request_t *request, void *data)
@@ -163,6 +171,10 @@ static int server_cb(ogs_sbi_request_t *request, void *data)
 
     ogs_assert(request);
     ogs_assert(data);
+
+    /* A request to the API without a valid access token is answered here when the MBSTF is set to require one (nothing changes without oauth2.require_token).
+     * Basis: 3GPP TS 29.500 V19.7.1, clause 6.7.3. */
+    if (accesstoken::rejected(request, data)) return OGS_OK;
 
     e = ogs_event_new(OGS_EVENT_SBI_SERVER);
     ogs_assert(e);
