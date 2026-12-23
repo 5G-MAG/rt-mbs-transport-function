@@ -14,10 +14,11 @@
  * The attribute is a TunnelAddress, which has an IPv4 address, an IPv6 address and a port, of which one of the two addresses is enough. The object
  * Distribution Methods took only the IPv4 address, so a session whose MB-UPF has an IPv6 address alone was sent straight to the multicast
  * destination, with no tunnel. The test reads the tunnel address that the session gives to the controllers of the object Distribution Methods
- * (DistributionSession::getTunnelAddr()), and then sends an object through the packagers to the tunnel endpoint of an IPv6 session (a group and a source
- * of IPv6 too: the Transmitter of rt-libflute opens its socket for the family of the group, so a tunnel of the other family is not served by it, see
- * the report of the change), on a socket of the local host that listens on ::1, and reads what arrives there. The Distribution Session of an IPv4
- * tunnel is as it was.
+ * (DistributionSession::getTunnelAddr()), and then sends an object through the packagers to the tunnel endpoint of an IPv6 session, on a socket of the
+ * local host that listens on ::1, and reads what arrives there: for a session with a group and a source of IPv6, and for one with a group and a source of
+ * IPv4 (the tunnel endpoint and the group are of families of their own; the Transmitter of rt-libflute used to open its socket for the family of the group,
+ * and serves the other family from its change "the socket of a tunnel follows the address family of the tunnel endpoint", so the IPv4 group needs rt-libflute
+ * from that change on). The Distribution Session of an IPv4 tunnel is as it was.
  *
  * With the option --old-behaviour the tunnel address is read as it was before the change (the IPv4 address only), which the checks of the IPv6 tunnel must refuse.
  */
@@ -117,12 +118,14 @@ protected:
 };
 
 /* The request of an object Distribution Session whose MB-UPF has the tunnel address given (the members of a TunnelAddress as JSON text). */
-static CJson request(const std::string &tunnel_address)
+static CJson request(const std::string &tunnel_address, bool ipv4_group = false)
 {
+    const std::string source = ipv4_group ? R"("ipv4Addr": "192.0.2.10")" : R"("ipv6Addr": "fd00::1")";
+    const std::string group = ipv4_group ? R"("ipv4Addr": "232.1.2.3")" : R"("ipv6Addr": "ff3e::1:2:3")";
     return CJson::parse(R"({"distSession": {"distSessionId": "cab87e4b-01b1-4138-9018-7d30bcb1606b", "distSessionState": "INACTIVE",
         "mbUpfTunAddr": {)" + tunnel_address + R"(}, "mbr": "10 Mbps",
-        "upTrafficFlowInfo": {"transportSessionId": 1001, "srcIpAddr": {"ipv6Addr": "fd00::1"},
-                              "destIpAddr": {"ipv6Addr": "ff3e::1:2:3"}, "portNumber": 5000},
+        "upTrafficFlowInfo": {"transportSessionId": 1001, "srcIpAddr": {)" + source + R"(},
+                              "destIpAddr": {)" + group + R"(}, "portNumber": 5000},
         "objDistributionData": {"objDistributionOperatingMode": "CAROUSEL", "objAcquisitionMethod": "PULL",
                                 "objAcquisitionIdsPull": ["manifest.json"]}}})");
 }
@@ -196,6 +199,20 @@ static bool allIpv6ToTheGroup(const std::vector<std::vector<uint8_t>> &datagrams
     return true;
 }
 
+/* The same for an IPv4 header (version 4, protocol UDP), from the source of the session to its group. */
+static bool allIpv4ToTheGroup(const std::vector<std::vector<uint8_t>> &datagrams)
+{
+    in_addr group, source;
+    inet_pton(AF_INET, "232.1.2.3", &group);
+    inet_pton(AF_INET, "192.0.2.10", &source);
+    if (datagrams.empty()) return false;
+    for (const auto &d : datagrams) {
+        if (d.size() < 28 || (d[0] >> 4) != 4 || d[9] != IPPROTO_UDP) return false;
+        if (std::memcmp(&d[12], &source, sizeof(source)) != 0 || std::memcmp(&d[16], &group, sizeof(group)) != 0) return false;
+    }
+    return true;
+}
+
 struct CarouselKind {
     using Packager = TestCarouselPackager;
     static constexpr const char *name = "carousel";
@@ -214,30 +231,35 @@ struct ListKind {
 
 /* The object that a packager is given is sent to the tunnel endpoint at the IPv6 address of the session, as the controllers set the packager up. */
 template <class Kind>
-static void sendsToAnIpv6Tunnel()
+static void sendsToAnIpv6Tunnel(bool ipv4_group = false)
 {
+    const std::string kind = std::string(Kind::name) + (ipv4_group ? " (IPv4 group)" : "");
     Ipv6Receiver tunnel;
     if (!tunnel.bound()) {
         g_fail++;
         std::printf("ERROR: %s: the IPv6 loopback address is not available to the test.\n", Kind::name);
         return;
     }
-    CJson json = request("\"ipv6Addr\": \"::1\", \"portNumber\": " + std::to_string(tunnel.port()));
+    CJson json = request("\"ipv6Addr\": \"::1\", \"portNumber\": " + std::to_string(tunnel.port()), ipv4_group);
     DistributionSession session(json, true);
     auto controller = std::make_shared<IdleController>(session);
     session.setController(controller);
     auto store = std::make_shared<ObjectStore>(*controller);
 
     const std::optional<std::string> tunnel_addr = tunnelAddress(session);
-    check(tunnel_addr == std::optional<std::string>("::1"), std::string(Kind::name) + ": the tunnel address of a session with an IPv6 address alone is that address");
-    check(session.getTunnelPortNumber() == tunnel.port(), std::string(Kind::name) + ": the tunnel port is the port of the TunnelAddress");
+    check(tunnel_addr == std::optional<std::string>("::1"), kind + ": the tunnel address of a session with an IPv6 address alone is that address");
+    check(session.getTunnelPortNumber() == tunnel.port(), kind + ": the tunnel port is the port of the TunnelAddress");
 
     SsmPort ssm(session.getSsmPort());
     typename Kind::Packager packager(store, *controller, ssm, 8000, 1400, tunnel_addr, session.getTunnelPortNumber());
     Kind::add(packager, "object-1");
     const auto datagrams = tunnel.collect(kFirst, kQuiet);
-    check(datagrams.size() > 1, std::string(Kind::name) + ": the object is sent to the IPv6 tunnel endpoint");
-    check(allIpv6ToTheGroup(datagrams), std::string(Kind::name) + ": each datagram of the tunnel holds an IPv6 packet for the group ff3e::1:2:3");
+    check(datagrams.size() > 1, kind + ": the object is sent to the IPv6 tunnel endpoint");
+    if (ipv4_group) {
+        check(allIpv4ToTheGroup(datagrams), kind + ": each datagram of the tunnel holds an IPv4 packet from 192.0.2.10 for the group 232.1.2.3");
+    } else {
+        check(allIpv6ToTheGroup(datagrams), kind + ": each datagram of the tunnel holds an IPv6 packet for the group ff3e::1:2:3");
+    }
     packager.abortOutput();
 }
 
@@ -272,6 +294,8 @@ int main(int argc, char **argv)
     readsTheTunnelAddress();
     sendsToAnIpv6Tunnel<CarouselKind>();
     sendsToAnIpv6Tunnel<ListKind>();
+    sendsToAnIpv6Tunnel<CarouselKind>(true);
+    sendsToAnIpv6Tunnel<ListKind>(true);
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
