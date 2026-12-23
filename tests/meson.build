@@ -159,6 +159,11 @@ test('test_dscp_marking_packet_session',
     executable('testDscpMarkingPacketSession', 'test_9172573cfbe5_dscp_marking_packet_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
 
+# Object Distribution Method: the dscpMarking of a Distribution Session marks the packets that the FLUTE Transmitter of the carousel and list packagers sends, see the test's own file comment.
+test('test_dscp_marking_object_session',
+    executable('testDscpMarkingObjectSession', 'test_9172573cfbe5_dscp_marking_object_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 180, protocol: 'exitcode')
+
 # Segment streaming operating mode: the availability start and end time of an object are worked out from the reception of its first byte, see the test's own file comment.
 test('test_streaming_availability_times',
     executable('testStreamingAvailabilityTimes', 'test_45b011288537_20cb20d979e8_streaming_availability_times.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep, dependency('libmicrohttpd', required: true), dependency('libcurl', required: true)])

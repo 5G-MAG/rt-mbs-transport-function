@@ -271,6 +271,9 @@ bool ObjectCarouselPackager::updateFluteInfo(const SsmPort &ssm_port, uint32_t r
         m_transmitter->udp_tunnel_address(m_tunnelEndpoint);
     }
 
+    /* the dscpMarking of the session may have changed */
+    applyTrafficClass();
+
     return true;
 }
 

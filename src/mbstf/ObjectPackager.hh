@@ -202,6 +202,9 @@ protected:
 
     /** Applies the settings of this packager to a Transmitter it has just made. Called with m_transmitterMutex held. */
     void configureNewTransmitter();
+    /** Marks what the Transmitter sends with the dscpMarking that the Distribution Session has now (none: not marked). A marking that the socket does
+     *  not accept is reported and the session goes on unmarked. Called with m_transmitterMutex held, for a new Transmitter and when the session is reconfigured. */
+    void applyTrafficClass();
     /** Takes the object of the given TOI out of the FDT and stops sending it. Does nothing for TOI 0 or when there is no Transmitter. */
     void withdrawFromFdt(uint32_t toi);
     /** Takes every object out of the FDT and stops sending them all. */

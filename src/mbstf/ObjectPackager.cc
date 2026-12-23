@@ -20,6 +20,9 @@
 // spdlog includes
 #include "spdlog/spdlog.h"
 
+// boost includes
+#include <boost/system/system_error.hpp>
+
 // rt-libflute includes
 #include "Transmitter.h"
 
@@ -27,6 +30,9 @@
 #include "common.hh"
 #include "ObjectController.hh"
 #include "DistributionSession.hh"
+#include "TrafficClass.hh"
+#include "openapi/model/CreateReqData.h"
+#include "openapi/model/DistSession.h"
 
 // this class include
 #include "ObjectPackager.hh"
@@ -110,6 +116,29 @@ ObjectPackager &ObjectPackager::retainTransmittedInFdt(bool retain)
 void ObjectPackager::configureNewTransmitter()
 {
     if (m_transmitter) m_transmitter->retain_transmitted_in_fdt(m_retainTransmittedInFdt);
+    applyTrafficClass();
+}
+
+void ObjectPackager::applyTrafficClass()
+{
+    if (!m_transmitter) return;
+
+    /* The octet is the first one of the dscpMarking under its mask, as for a packet session; a session without the attribute is not marked.
+       Basis: 3GPP TS 29.581 V19.3.0, Table 6.1.6.2.4-1. */
+    std::optional<uint8_t> marking;
+    const auto &create_req_data = m_controller.distributionSession().distributionSessionReqData();
+    if (create_req_data && create_req_data->getDistSession()) {
+        marking = traffic_class_of_dscp_marking(create_req_data->getDistSession()->getDscpMarking());
+    }
+    /* The Transmitter keeps the octet under 0xFC (the mask of the attribute), which is what is compared. */
+    const uint8_t wanted = static_cast<uint8_t>(marking.value_or(0) & 0xFC);
+    if (wanted == m_transmitter->traffic_class()) return;
+
+    try {
+        m_transmitter->traffic_class(wanted);
+    } catch (const boost::system::system_error &err) {
+        ogs_error("Cannot mark the FLUTE packets of the Distribution Session with traffic class 0x%02x, sending them as they are: %s", wanted, err.what());
+    }
 }
 
 std::set<uint32_t> ObjectPackager::fdtDescribedTois() const

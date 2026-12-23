@@ -10,7 +10,7 @@
  *
  * What is covered: the octet taken from the attribute (the value under the mask), the IPv4 and IPv6 header that the packet proxy makes, and the
  * packets that the scheduler sends to the tunnel (read at the receiving end of the tunnel with IP_RECVTOS, so the marking is that of the wire).
- * The marking of the packets that the FLUTE Transmitter of an object Distribution Session sends needs an interface of rt-libflute that it does not have.
+ * The marking of the packets that the FLUTE Transmitter of an object Distribution Session sends is covered by test_9172573cfbe5_dscp_marking_object_session.cc.
  */
 
 #include <arpa/inet.h>
