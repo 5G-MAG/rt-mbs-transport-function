@@ -257,3 +257,8 @@ test('test_redirect_response',
 test('test_repair_ingest_push',
     executable('testRepairIngestPush', 'test_f03a40022abb_d7e1c207a655_4584f82784f8_cd43d93691fc_repair_ingest_push.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object Distribution Method, repair: the MBSTF assigns the endpoint from which an MBS AS that ingests by pull fetches the objects (Object repair exposure base URL, TS 26.502 clauses 4.3.4 and 5.3, TS 29.581 clause 6.1.6.2.5), see the test's own file comment.
+test('test_repair_exposure',
+    executable('testRepairExposure', 'test_6851aaca7745_c0455609191b_3cfe47e2d50b_66c89fcee768_eed84d37f556_repair_exposure.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

@@ -35,6 +35,7 @@
 #include "mbstf-version.h"
 #include "AdmissionControl.hh"
 #include "RedirectControl.hh"
+#include "RepairExposure.hh"
 #include "RepairForwarder.hh"
 #include "App.hh"
 #include "Controller.hh"
@@ -197,6 +198,14 @@ bool Context::parseConfig()
                     } else {
                         throw std::out_of_range("Bad configuration value at mbstf.repairIngestMethod (PUT or POST)");
                     }
+                } else if (mbstf_key == "repairExposureBaseUrl") {
+                    /* the base URL of the content server that an MBS AS ingesting by pull fetches from; see Context.hh */
+                    Open5GSYamlIter exposure_iter(mbstf_iter);
+                    if (exposure_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairExposureBaseUrl");
+                    const std::string exposure(exposure_iter.value());
+                    const std::string problem = RepairForwarder::baseUrlProblem(exposure);
+                    if (!problem.empty()) throw std::out_of_range("Bad configuration value at mbstf.repairExposureBaseUrl: " + problem);
+                    RepairExposure::baseUrl(exposure);
                 } else if (mbstf_key == "repairMaxOctetsPerSession") {
                     Open5GSYamlIter octets_iter(mbstf_iter);
                     if (octets_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairMaxOctetsPerSession");
@@ -334,6 +343,9 @@ bool Context::parseConfig()
     //}
 
     checkTlsSettings();
+    if (RepairExposure::baseUrl() && !mbsAs.address) {
+        throw std::out_of_range("mbstf.repairExposureBaseUrl names the MBS AS server of the MBSTF, which is started by mbstf.mbsAs");
+    }
 
     return true;
 }
@@ -368,6 +380,7 @@ void Context::startMbsAs()
     }
     m_mbsAsServer = std::move(server);
     repairRegistry = registry;
+    RepairExposure::served(true);
     ogs_info("MBS AS listening on port %u (%s); objects are kept %lld s, at most %zu octets per Distribution Session",
              static_cast<unsigned>(m_mbsAsServer->port()), m_mbsAsServer->tlsEnabled() ? "HTTPS" : "HTTP", static_cast<long long>(repairRetention.count()), repairMaxOctetsPerSession);
 }

@@ -39,6 +39,7 @@
 #include "ControllerFactory.hh"
 #include "PacketIngester.hh"
 #include "RedirectControl.hh"
+#include "RepairExposure.hh"
 #include "RepairForwarder.hh"
 #include "utilities.hh"
 #include "DistributionSessionEvents.hh"
@@ -119,6 +120,7 @@ static void _validate(const std::shared_ptr<DistSession> &dist_session);
 static void _refuseFecOnPacketSession(const std::shared_ptr<DistSession> &dist_session);
 static void _refuseDistributionBaseUrlWithoutIngestBaseUrl(const std::shared_ptr<DistSession> &dist_session);
 static void _refuseUnusableRepairBaseUrls(const std::shared_ptr<DistSession> &dist_session);
+static void _assignRepairExposureBaseUrl(const std::shared_ptr<DistSession> &dist_session);
 static std::shared_ptr<void> _reserveSharedIngest(const std::shared_ptr<DistSession> &dist_session);
 static bool request_too_large(Open5GSSBIRequest &request, Open5GSSBIStream &stream, int path_segments,
                               Open5GSSBIMessage &message, const NfServer::AppMetadata &app_meta,
@@ -145,6 +147,7 @@ DistributionSession::DistributionSession(CJson &json, bool as_request)
     std::shared_ptr<DistSession> dist_session = m_createReqData->getDistSession();
 
     _validate(dist_session);
+    if (as_request) _assignRepairExposureBaseUrl(dist_session);
     /* Last of the checks that can refuse the session: nothing has been scheduled for it yet, so a refusal here leaves
        nothing behind. */
     m_sharedIngestReservation = _reserveSharedIngest(dist_session);
@@ -1014,6 +1017,15 @@ DistributionSession &DistributionSession::distributionSessionReqData(const std::
         _refuseUnusableRepairBaseUrls(new_dist_session);
     } catch (ModelException &err) {
         ex.addInvalidParameter(err.parameter, err.what());
+    }
+
+    /* The MBSTF assigns the Object repair exposure base URL, so an update can take it away but not give it another value.
+       Basis: 3GPP TS 26.502 V19.6.0, clause 4.5.6. */
+    if (new_obj_distribution_data && new_obj_distribution_data.value()->getObjRepairExpBaseUrl() &&
+        (!old_obj_distribution_data ||
+         new_obj_distribution_data.value()->getObjRepairExpBaseUrl() != old_obj_distribution_data.value()->getObjRepairExpBaseUrl())) {
+        ex.addInvalidParameter("distSession.objDistributionData.objRepairExpBaseUrl",
+                               "Cannot change objRepairExpBaseUrl: it is assigned by the MBSTF");
     }
 
     /* upTrafficFlowInfo (transportSessionId, destination address and port) names the FLUTE session that has been
@@ -1886,6 +1898,23 @@ static void _refuseUnusableRepairBaseUrls(const std::shared_ptr<DistSession> &di
             throw ModelException("objRepairIngestBaseUrl is not usable as the MBS AS ingest endpoint: " + problem, "DistributionSession",
                                  "distSession.objDistributionData.objRepairIngestBaseUrl", ProblemCause::OPTIONAL_IE_INCORRECT);
         }
+    }
+}
+
+/* An MBS AS outside the MBSTF that ingests by pull is told where to fetch the objects of the session from, unless the session names the endpoint that
+ * the objects are published to. A value that a request brings is not the MBSTF's, so it is replaced, or dropped when the MBSTF has none to give. */
+static void _assignRepairExposureBaseUrl(const std::shared_ptr<DistSession> &dist_session)
+{
+    // Basis: 3GPP TS 26.502 V19.6.0, clauses 5.3 and 4.5.6, and 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.5.
+    const auto &obj_distr_data = dist_session->getObjDistributionData();
+    if (!obj_distr_data || !obj_distr_data.value()) return;
+    const auto &data = obj_distr_data.value();
+    const std::optional<std::string> assigned = data->getObjRepairIngestBaseUrl() ? std::nullopt : RepairExposure::forSession(dist_session->getDistSessionId());
+    if (assigned) {
+        data->setObjRepairExpBaseUrl(ObjDistributionData::ObjRepairExpBaseUrlType(*assigned));
+    } else if (data->getObjRepairExpBaseUrl()) {
+        ogs_warn("objRepairExpBaseUrl is assigned by the MBSTF: the value in the request is not kept");
+        data->setObjRepairExpBaseUrl(ObjDistributionData::ObjRepairExpBaseUrlType(std::nullopt));
     }
 }
 
