@@ -53,6 +53,7 @@
 #include "ObjectController.hh"
 #include "ObjectIngester.hh"
 #include "ObjectPackager.hh"
+#include "ObjectProtection.hh"
 #include "ObjectStore.hh"
 #include "Open5GSEvent.hh"
 #include "Open5GSSBIMessage.hh"
@@ -1793,6 +1794,9 @@ void DistributionSession::_apiInBandMetadataCreate(Open5GSSBIStream &stream, Ope
         object = std::make_shared<ObjectStore::Object>(ObjectStore::ObjectData(content.begin(), content.end()),
                                                        ObjectStore::Metadata("in-band:" + location, media_type, location, location, location, std::chrono::system_clock::now()));
     }
+    /* A metadata unit is not data of the service and is not protected with the MTK, the MIKEY message that delivers the MTK least of all.
+       Basis: 3GPP TS 33.246 V19.0.0, clause 6.3.2.1A. */
+    if (object) objectprotection::sendUnprotected(object);
     if (!object_controller || !object_controller->sendInBandObject(object)) {
         std::string err = std::format("Distribution Session [{}] has no FLUTE session to send a metadata unit in: it is not ACTIVE, or its distribution method or operating mode sends none outside its object list", distributionSessionId());
         ogs_error("%s", err.c_str());

@@ -58,6 +58,7 @@
 #include "Context.hh"
 #include "Availability.hh"
 #include "ClientCredentials.hh"
+#include "ObjectProtection.hh"
 #include "MbsAsConfig.hh"
 #include "Curl.hh"
 #include "ServerIdentification.hh"
@@ -227,6 +228,11 @@ bool Context::parseConfig()
                     Open5GSYamlIter packet_fec_iter(mbstf_iter);
                     if (packet_fec_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.packetFec");
                     parsePacketFec(packet_fec_iter);
+                } else if (mbstf_key == "objectProtection") {
+                    /* the MTK that protects the objects of the Distribution Sessions; see ObjectProtectionRules.hh */
+                    Open5GSYamlIter protection_iter(mbstf_iter);
+                    if (protection_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.objectProtection");
+                    parseObjectProtection(protection_iter);
                 } else if (mbstf_key == "broadcastRepair") {
                     /* the redirection of repair requests to a broadcast/multicast repair session; see RepairRedirect.hh */
                     Open5GSYamlIter repair_iter(mbstf_iter);
@@ -441,6 +447,23 @@ void Context::parseMbsAsIngest(Open5GSYamlIter &iter)
 void Context::parseMbsAsPull(Open5GSYamlIter &iter)
 {
     mbsAsPull = MBSTF_NAMESPACE::parseMbsAsPull(iter, "mbstf.mbsAsPull");
+}
+
+void Context::parseObjectProtection(Open5GSYamlIter &iter)
+{
+    std::map<std::string, std::string> values;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.objectProtection." + key);
+        values[key] = child.value() ? child.value() : "";
+    }
+    std::vector<uint8_t> key_info_box;
+    std::string problem;
+    const auto mtk = objectprotection::parse(values, key_info_box, problem);
+    if (!mtk) throw std::out_of_range("Bad configuration at " + problem);
+    objectprotection::configure(std::make_shared<const LibFlute::MbmsDownloadProtection>(*mtk, key_info_box));
+    ogs_info("The objects of the Distribution Sessions are protected with the MTK of KeyID %s", LibFlute::MbmsDownloadProtection::key_id(*mtk).c_str());
 }
 
 void Context::parsePacketFec(Open5GSYamlIter &iter)

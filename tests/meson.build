@@ -343,3 +343,12 @@ test('test_retry_after',
 test('test_unsupported_query_parameters',
     executable('testUnsupportedQueryParameters', 'test_1279e15560da_unsupported_query_parameters.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The objects of a Distribution Session are sent as DCFs protected with the MTK of mbstf.objectProtection, and the FDT Instance in a DCF of its own (TS 33.246 clause 6.6.3.2),
+# see the tests' own file comments.
+test('test_object_protection_rules',
+    executable('testObjectProtectionRules', 'test_07e4c5643a83_object_protection_rules.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_object_protection',
+    executable('testObjectProtection', 'test_07e4c5643a83_object_protection.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

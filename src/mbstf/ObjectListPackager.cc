@@ -34,6 +34,7 @@
 #include "ObjectController.hh"
 #include "ObjectListController.hh"
 #include "ObjectPackager.hh"
+#include "ObjectProtection.hh"
 #include "ObjectStore.hh"
 #include "SsmPort.hh"
 
@@ -311,7 +312,9 @@ void ObjectListPackager::doObjectPackage() {
         std::string location;
         m_currentObject = item.object();
         m_queuedObjectId = m_currentObject->second.objectId();
-        std::vector<unsigned char> &objData = m_currentObject->first;
+        /* What the FLUTE file holds: the object, or its DCF when the objects of the session are protected. */
+        const objectprotection::Form sendForm(objectprotection::sendForm(m_currentObject));
+        const std::vector<unsigned char> &objData = *sendForm.data;
         ObjectStore::Metadata &metadata = m_currentObject->second;
         std::string obj_ingest_base_url = metadata.objIngestBaseUrl().value_or(std::string());
         std::string obj_distribution_base_url = metadata.objDistributionBaseUrl().value_or(std::string());
@@ -372,7 +375,7 @@ void ObjectListPackager::doObjectPackage() {
                 file_desc->set_cache_expiry_time(*availability_end);
             }
 
-            file_desc->set_content_type(metadata.mediaType());
+            file_desc->set_content_type(sendForm.mediaType);
 
             const auto &entity_tag = metadata.entityTag();
             if (entity_tag) {

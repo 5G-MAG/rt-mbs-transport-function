@@ -29,6 +29,7 @@
 // local includes
 #include "common.hh"
 #include "ObjectController.hh"
+#include "ObjectProtection.hh"
 #include "DistributionSession.hh"
 #include "TrafficClass.hh"
 #include "openapi/model/CreateReqData.h"
@@ -116,6 +117,9 @@ ObjectPackager &ObjectPackager::retainTransmittedInFdt(bool retain)
 void ObjectPackager::configureNewTransmitter()
 {
     if (m_transmitter) m_transmitter->retain_transmitted_in_fdt(m_retainTransmittedInFdt);
+    /* The FDT Instance of a session whose objects are protected goes out in a DCF of its own.
+       Basis: 3GPP TS 33.246 V19.0.0, clause 6.6.3.2. */
+    if (m_transmitter && objectprotection::protection()) m_transmitter->fdt_wrapper(objectprotection::wrapFdt);
     applyTrafficClass();
 }
 

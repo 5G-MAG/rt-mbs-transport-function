@@ -283,6 +283,7 @@ private:
     void parseMbsAsIngest(Open5GSYamlIter &iter);
     void parseMbsAsPull(Open5GSYamlIter &iter);
     void parsePacketFec(Open5GSYamlIter &iter);
+    void parseObjectProtection(Open5GSYamlIter &iter);
     void parseBroadcastRepair(Open5GSYamlIter &iter);
     void parseManifestHandlerGlobals(const std::string &pc_key, Open5GSYamlIter &iter);
     void parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter);

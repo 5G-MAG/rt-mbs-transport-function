@@ -36,6 +36,7 @@
 #include "ObjectListPackager.hh"
 #include "ObjectManifestHandler.hh"
 #include "ObjectPackager.hh"
+#include "ObjectProtection.hh"
 #include "ObjectStore.hh"
 #include "openapi/model/Object.h"
 
@@ -578,8 +579,11 @@ void ObjectCarouselPackager::scheduleCarousel()
                     // Just use the fetched URL
                     location = metadata.getFetchedUrl();
                 }
+                /* What the FLUTE file holds: the object, or its DCF when the objects of the session are protected. */
+                const objectprotection::Form send_form(objectprotection::sendForm(pkg_item.object()));
+                const std::vector<unsigned char> &send_data = *send_form.data;
                 if (!file_desc) {
-                    metadata.fluteFileDescription(new LibFlute::Transmitter::FileDescription(location, pkg_item.object()->first));
+                    metadata.fluteFileDescription(new LibFlute::Transmitter::FileDescription(location, send_data));
                     /* The accessor returns a copy of the pointer, so read the new one back. */
                     file_desc = metadata.fluteFileDescription();
                 } else {
@@ -587,8 +591,8 @@ void ObjectCarouselPackager::scheduleCarousel()
                     if (file_desc->file_entry().content_location != location) {
                         file_desc->set_content_location(location);
                     }
-                    if (file_desc->data() != reinterpret_cast<const char*>(pkg_item.object()->first.data())) {
-                        file_desc->set_content(pkg_item.object()->first);
+                    if (file_desc->data() != reinterpret_cast<const char*>(send_data.data())) {
+                        file_desc->set_content(send_data);
                     }
                 }
 
@@ -616,7 +620,7 @@ void ObjectCarouselPackager::scheduleCarousel()
                             pkg_item.object()->second.cacheExpires(), std::nullopt, now + 60s, now + earliest_expiry_after));
 
                 /* update Content-Type */
-                file_desc->set_content_type(pkg_item.object()->second.mediaType());
+                file_desc->set_content_type(send_form.mediaType);
 
                 /* update ETag */
                 file_desc->set_etag(pkg_item.object()->second.entityTag().value_or(std::string{}));

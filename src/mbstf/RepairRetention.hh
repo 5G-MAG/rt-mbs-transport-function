@@ -27,6 +27,7 @@
 #include <Transmitter.h>
 
 #include "common.hh"
+#include "ObjectProtection.hh"
 #include "ObjectStore.hh"
 #include "RepairObjectStore.hh"
 
@@ -102,15 +103,18 @@ inline std::optional<RetainedObject> repairObjectOf(const std::shared_ptr<Object
     std::string path = repairPathOf(location, metadata.objDistributionBaseUrl());
     if (const auto query = path.find('?'); query != std::string::npos) path.erase(query);
 
+    /* What the FLUTE session carries for the object, its DCF when the objects are protected, so that a byte range of the copy fits the object that was sent.
+       Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.4.4. */
+    const objectprotection::Form sent(objectprotection::sendForm(stored));
     RepairObjectStore::Object object;
-    object.data = std::shared_ptr<const RepairObjectStore::Data>(stored, &stored->first);
+    object.data = sent.data;
     object.entityTag = etag;
-    object.mediaType = metadata.mediaType();
+    object.mediaType = sent.mediaType;
     if (object.mediaType.empty() && description) object.mediaType = description->file_entry().content_type;
     if (gzipped) {
         /* The object sent gzipped is hosted gzipped, at the path with ".gz" appended.
            Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.4.4. */
-        object.data = gzipOf(stored->first);
+        object.data = gzipOf(*sent.data);
         if (!object.data) return std::nullopt;
         object.mediaType = "application/gzip";
         path += ".gz";

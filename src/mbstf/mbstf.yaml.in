@@ -417,6 +417,19 @@ mbstf:
     # What a GET (a safe method) with a query parameter gets, the API having none: ignore (the default), the parameter being left out of the request, or reject, a 400 with the cause
     # INVALID_QUERY_PARAM. A POST, PATCH or DELETE with a query parameter is rejected whatever this says (TS 29.500 clause 5.2.9).
     #unsupportedQueryParameters: ignore
+    # The MBMS Traffic Key (MTK) that protects the objects of the Distribution Sessions (TS 33.246 clause 6.6.3, applied to MBS by TS 33.501 clause W.4.2): each object
+    # is sent as an OMA DRM DCF of minor version 2 encrypted and signed with keys derived from the MTK (RFC 3830 clause 4.1.3), and the FDT Instance in a DCF of its
+    # own. The MBSTF takes the MTK from here because the interaction between the MBSSF and the MBSTF is not defined (TS 26.502 clause 4.3.4A); the MIKEY message that
+    # delivers the MTK to the UEs is sent with the in-band carrier of the Distribution Session (POST .../in-band-metadata, application/mikey). To change the key
+    # edit the values and restart the MBSTF. Not set by default: the objects are sent as they are.
+    #objectProtection:
+    #  keyDomainId: 130062         # Key Domain ID (MCC || MNC), 3 octets in hexadecimal
+    #  mskId: 00010002             # MSK ID, 4 octets: Key Group part and Key Number part, neither zero
+    #  mtkId: 7                    # MTK ID, 1 to 65534
+    #  mtk: 000102030405060708090a0b0c0d0e0f      # the MTK, 16 octets in hexadecimal
+    #  csbId: 16909060             # CSB ID of the MIKEY message that delivers the MTK
+    #  mikeyRand: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   # the MIKEY-RAND that was sent with the MSK, 16 octets or more
+    #  keyInfoBox: ...             # optional: the OMABCASTKeyInfoBox ('obki') for the extended headers of the DCF, octets of a box in hexadecimal
     # The certificates that a Client Credentials Assertion (the 3gpp-Sbi-Client-Credentials header, TS 29.500 clause 6.7.5) is verified against: a PEM file with the
     # certificate authorities. A request with an assertion that does not verify is answered 403 with the cause CCA_VERIFICATION_FAILURE (SOURCE_NF_CCA_VERIFICATION_FAILURE
     # for the source NF assertion; TOKEN_CCA_MISMATCH and TOKEN_SOURCE_NF_CCA_MISMATCH when the access token names another consumer or source NF). Without it an
