@@ -57,6 +57,7 @@
 
 #include "Context.hh"
 #include "Availability.hh"
+#include "ClientCredentials.hh"
 #include "MbsAsConfig.hh"
 #include "Curl.hh"
 #include "ServerIdentification.hh"
@@ -329,6 +330,11 @@ bool Context::parseConfig()
                     const std::optional<updateresponse::Style> style(updateresponse::parseConfiguration(std::string(style_iter.value())));
                     if (!style) throw std::out_of_range("Bad configuration value at mbstf.updateResponse, it is 200 or 204");
                     updateResponseStyle = *style;
+                } else if (mbstf_key == "clientCredentialsTrustAnchors") {
+                    /* A file that holds no certificate is refused at start, rather than showing as every Client Credentials Assertion failing to verify. */
+                    const std::string anchors_file(mbstf_iter.value() ? mbstf_iter.value() : "");
+                    const std::string problem = clientcredentials::configureTrustAnchors(anchors_file);
+                    if (!problem.empty()) throw std::runtime_error(std::format("mbstf.clientCredentialsTrustAnchors \"{}\" {}", anchors_file, problem));
                 } else if (mbstf_key == "unavailable") {
                     /* A name that is neither the NF nor a service of the MBSTF is refused at start, rather than leaving the service in service. */
                     const std::string unavailable(mbstf_iter.value() ? mbstf_iter.value() : "");

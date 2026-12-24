@@ -34,6 +34,7 @@
 #include "common.hh"
 #include "AccessToken.hh"
 #include "Availability.hh"
+#include "ClientCredentials.hh"
 #include "App.hh"
 #include "MBSTFNetworkFunction.hh"
 #include "MBSTFEventHandler.hh"
@@ -183,6 +184,10 @@ static int server_cb(ogs_sbi_request_t *request, void *data)
     /* A request to the API without a valid access token is answered here when the MBSTF is set to require one (nothing changes without oauth2.require_token).
      * Basis: 3GPP TS 29.500 V19.7.1, clause 6.7.3. */
     if (accesstoken::rejected(request, data)) return OGS_OK;
+
+    /* A request that carries a Client Credentials Assertion that does not hold is answered here with the 403 and its cause.
+     * Basis: 3GPP TS 29.500 V19.7.1, clause 6.7.5.2. */
+    if (clientcredentials::rejected(request, data)) return OGS_OK;
 
     e = ogs_event_new(OGS_EVENT_SBI_SERVER);
     ogs_assert(e);

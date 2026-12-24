@@ -406,6 +406,11 @@ mbstf:
     # The NF, or its service, that is out of service: a request is answered 500 with the cause NF_FAILOVER (the whole NF: nf) or NF_SERVICE_FAILOVER (the service:
     # nmbstf-distsession), so that the consumer selects another instance (TS 29.500 table 5.2.7.2-1). Names are separated by a comma or a blank. Not set by default.
     #unavailable: nf
+    # The certificates that a Client Credentials Assertion (the 3gpp-Sbi-Client-Credentials header, TS 29.500 clause 6.7.5) is verified against: a PEM file with the
+    # certificate authorities. A request with an assertion that does not verify is answered 403 with the cause CCA_VERIFICATION_FAILURE (SOURCE_NF_CCA_VERIFICATION_FAILURE
+    # for the source NF assertion; TOKEN_CCA_MISMATCH and TOKEN_SOURCE_NF_CCA_MISMATCH when the access token names another consumer or source NF). Without it an
+    # assertion cannot be verified and is answered as one that fails. A request with no assertion is not affected.
+    #clientCredentialsTrustAnchors: @sysconfdir@/open5gs/tls/cca-trust-anchors.pem
     # The answer to the update (PATCH) of a Distribution Session that succeeded: 200 with the updated representation (the default), or 204 with no content.
     # The specification gives both outcomes and no condition for either (TS 29.581 clause 5.2.2.3.1). A consumer can ask for the other in a request with the
     # Prefer header field (RFC 7240): return=minimal for the 204, return=representation for the 200; the answer then has Preference-Applied.
