@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "MbsAsServer.hh"
+#include "QueryParameterRules.hh"
 #include "UpdateResponseRules.hh"
 #include "RepairRegistry.hh"
 
@@ -135,6 +136,11 @@ public:
     /** The success response to the PATCH of a Distribution Session (mbstf.updateResponse): 200 with the representation, the default, or 204 with no content.
      *  Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.3.1. */
     updateresponse::Style updateResponseStyle = updateresponse::Style::REPRESENTATION;
+
+    /** Whether a request with a query parameter is rejected when its method is safe (mbstf.unsupportedQueryParameters, ignore by default); the API has no query parameter, and a
+     *  request with a method that is not safe is rejected whatever this says.
+     *  Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.9. */
+    bool rejectUnsupportedQueryParameters = false;
     struct {
         unsigned int distMaxAge;
         unsigned int defaultObjectMaxAge; // Use if not given by push/pull resource Cache-Control.

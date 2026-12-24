@@ -337,6 +337,13 @@ bool Context::parseConfig()
                     const std::optional<updateresponse::Style> style(updateresponse::parseConfiguration(std::string(style_iter.value())));
                     if (!style) throw std::out_of_range("Bad configuration value at mbstf.updateResponse, it is 200 or 204");
                     updateResponseStyle = *style;
+                } else if (mbstf_key == "unsupportedQueryParameters") {
+                    /* what a safe request with a query parameter gets: the parameter ignored, or the request rejected; see QueryParameterRules.hh */
+                    Open5GSYamlIter mode_iter(mbstf_iter);
+                    if (mode_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.unsupportedQueryParameters");
+                    const std::optional<bool> reject(queryparameters::parseMode(std::string(mode_iter.value())));
+                    if (!reject) throw std::out_of_range("Bad configuration value at mbstf.unsupportedQueryParameters, it is ignore or reject");
+                    rejectUnsupportedQueryParameters = *reject;
                 } else if (mbstf_key == "clientCredentialsTrustAnchors") {
                     /* A file that holds no certificate is refused at start, rather than showing as every Client Credentials Assertion failing to verify. */
                     const std::string anchors_file(mbstf_iter.value() ? mbstf_iter.value() : "");

@@ -338,3 +338,8 @@ test('test_in_band_metadata',
 test('test_retry_after',
     executable('testRetryAfter', 'test_1279e15560da_retry_after.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The 400 INVALID_QUERY_PARAM for a query parameter that the API does not have (TS 29.500 clause 5.2.9), see the test's own file comment.
+test('test_unsupported_query_parameters',
+    executable('testUnsupportedQueryParameters', 'test_1279e15560da_unsupported_query_parameters.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

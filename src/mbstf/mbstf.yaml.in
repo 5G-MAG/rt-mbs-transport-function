@@ -414,6 +414,9 @@ mbstf:
     # The seconds that a consumer is told to wait after a request was turned away for an overload (the Retry-After header field of the 429 and 503 answers, TS 29.500 clauses 6.4.2.2
     # and 6.4.2.3). A 429 says 1, the second of the window that the rate limits count in, when this is not set; a 503 says nothing, as the NF has nothing to estimate its recovery from.
     #retryAfter: 30
+    # What a GET (a safe method) with a query parameter gets, the API having none: ignore (the default), the parameter being left out of the request, or reject, a 400 with the cause
+    # INVALID_QUERY_PARAM. A POST, PATCH or DELETE with a query parameter is rejected whatever this says (TS 29.500 clause 5.2.9).
+    #unsupportedQueryParameters: ignore
     # The certificates that a Client Credentials Assertion (the 3gpp-Sbi-Client-Credentials header, TS 29.500 clause 6.7.5) is verified against: a PEM file with the
     # certificate authorities. A request with an assertion that does not verify is answered 403 with the cause CCA_VERIFICATION_FAILURE (SOURCE_NF_CCA_VERIFICATION_FAILURE
     # for the source NF assertion; TOKEN_CCA_MISMATCH and TOKEN_SOURCE_NF_CCA_MISMATCH when the access token names another consumer or source NF). Without it an
