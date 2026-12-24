@@ -302,3 +302,11 @@ test('test_distsession_update_response_and_location',
 python3_for_tests = find_program('python3', required: true)
 test('test_content_length_411',
     python3_for_tests, args : [files('test_1279e15560da_6bbed8ba3a0c_ca87499b09d2_content_length_411.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The causes NF_FAILOVER and NF_SERVICE_FAILOVER (mbstf.unavailable), see the test's own file comment.
+test('test_unavailable_nf_and_services',
+    executable('testUnavailableNfAndServices', 'test_1279e15560da_unavailable_nf_and_services.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_unavailable_at_nmbstf_distsession',
+    executable('testUnavailableAtNmbstfDistsession', 'test_1279e15560da_unavailable_at_nmbstf_distsession.cc', install:false, dependencies : [dependency('libcurl')])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

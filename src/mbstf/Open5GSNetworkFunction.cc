@@ -33,6 +33,7 @@
 // App header includes
 #include "common.hh"
 #include "AccessToken.hh"
+#include "Availability.hh"
 #include "App.hh"
 #include "MBSTFNetworkFunction.hh"
 #include "MBSTFEventHandler.hh"
@@ -174,6 +175,10 @@ static int server_cb(ogs_sbi_request_t *request, void *data)
 
     ogs_assert(request);
     ogs_assert(data);
+
+    /* A request for the NF or a service that the operator has put out of service is answered here with the 500 and its cause (nothing changes without mbstf.unavailable).
+     * Basis: 3GPP TS 29.500 V19.7.1, Table 5.2.7.2-1. */
+    if (availability::rejected(request, data)) return OGS_OK;
 
     /* A request to the API without a valid access token is answered here when the MBSTF is set to require one (nothing changes without oauth2.require_token).
      * Basis: 3GPP TS 29.500 V19.7.1, clause 6.7.3. */

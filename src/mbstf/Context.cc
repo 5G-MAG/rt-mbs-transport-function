@@ -56,6 +56,7 @@
 #include <sstream>
 
 #include "Context.hh"
+#include "Availability.hh"
 #include "MbsAsConfig.hh"
 #include "Curl.hh"
 #include "ServerIdentification.hh"
@@ -328,6 +329,11 @@ bool Context::parseConfig()
                     const std::optional<updateresponse::Style> style(updateresponse::parseConfiguration(std::string(style_iter.value())));
                     if (!style) throw std::out_of_range("Bad configuration value at mbstf.updateResponse, it is 200 or 204");
                     updateResponseStyle = *style;
+                } else if (mbstf_key == "unavailable") {
+                    /* A name that is neither the NF nor a service of the MBSTF is refused at start, rather than leaving the service in service. */
+                    const std::string unavailable(mbstf_iter.value() ? mbstf_iter.value() : "");
+                    const std::string problem = availability::configure(unavailable);
+                    if (!problem.empty()) throw std::runtime_error(std::format("mbstf.unavailable {}", problem));
                 } else if (mbstf_key == "redirect") {
                     /* the places that requests of the Nmbstf-distsession API are sent to instead of being served; see RedirectControl.hh */
                     Open5GSYamlIter redirect_iter(mbstf_iter);
