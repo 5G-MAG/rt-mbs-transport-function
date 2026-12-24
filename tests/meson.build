@@ -252,3 +252,8 @@ test('test_packet_ingester_loopback',
 test('test_redirect_response',
     executable('testRedirectResponse', 'test_62a201bbbb9b_7cc5160914c9_cce73607f3c6_2513e3a1c08d_redirect_response.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object Distribution Method, repair: the MBSTF publishes the objects it ingests to the ingest endpoint of the MBS AS that objRepairIngestBaseUrl names (push-based ingest at MBS-12, TS 26.502 clause 4.3.4 and TS 29.581 clause 6.1.6.2.5), see the test's own file comment.
+test('test_repair_ingest_push',
+    executable('testRepairIngestPush', 'test_f03a40022abb_d7e1c207a655_4584f82784f8_cd43d93691fc_repair_ingest_push.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

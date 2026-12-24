@@ -212,14 +212,20 @@ void ObjectController::processEvent(Event &event, SubscriptionService &event_ser
 void ObjectController::retainForRepair(const std::string &object_id)
 {
     const auto &registry = App::self().context()->repairRegistry;
-    if (!registry || !m_objectStore) return;
+    const std::optional<std::string> ingest_base_url = distributionSession().getObjectRepairIngestBaseUrl();
+    if ((!registry && !ingest_base_url) || !m_objectStore) return;
     auto retained = repairObjectOf((*m_objectStore)[object_id]);
     if (!retained) {
         ogs_debug("Object [%s] is not hosted by the MBS AS", object_id.c_str());
         return;
     }
     const std::string path(retained->path);
-    if (registry->put(distributionSession().distributionSessionId(), path, std::move(retained->object), RepairObjectStore::clock_type::now())) {
+    /* The MBS AS that is not part of this process is fed by publishing to the ingest endpoint that the session names.
+       Basis: 3GPP TS 26.502 V19.6.0, clause 4.3.4. */
+    if (ingest_base_url && m_repairForwarder.publish(*ingest_base_url, path, retained->object)) {
+        ogs_debug("Object [%s] queued for the MBS AS at %s", object_id.c_str(), ingest_base_url->c_str());
+    }
+    if (registry && registry->put(distributionSession().distributionSessionId(), path, std::move(retained->object), RepairObjectStore::clock_type::now())) {
         ogs_debug("Object [%s] kept for repair at %s", object_id.c_str(), path.c_str());
     }
 }

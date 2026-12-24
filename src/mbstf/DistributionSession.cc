@@ -39,6 +39,7 @@
 #include "ControllerFactory.hh"
 #include "PacketIngester.hh"
 #include "RedirectControl.hh"
+#include "RepairForwarder.hh"
 #include "utilities.hh"
 #include "DistributionSessionEvents.hh"
 #include "DistributionSessionNotificationEvent.hh"
@@ -117,6 +118,7 @@ static void send_model_params_error(const ModelParamsException &err, Open5GSSBIS
 static void _validate(const std::shared_ptr<DistSession> &dist_session);
 static void _refuseFecOnPacketSession(const std::shared_ptr<DistSession> &dist_session);
 static void _refuseDistributionBaseUrlWithoutIngestBaseUrl(const std::shared_ptr<DistSession> &dist_session);
+static void _refuseUnusableRepairBaseUrls(const std::shared_ptr<DistSession> &dist_session);
 static std::shared_ptr<void> _reserveSharedIngest(const std::shared_ptr<DistSession> &dist_session);
 static bool request_too_large(Open5GSSBIRequest &request, Open5GSSBIStream &stream, int path_segments,
                               Open5GSSBIMessage &message, const NfServer::AppMetadata &app_meta,
@@ -796,6 +798,13 @@ const std::optional<std::string> &DistributionSession::getObjectIngestBaseUrl() 
     }
 }
 
+const std::optional<std::string> &DistributionSession::getObjectRepairIngestBaseUrl() const
+{
+    static const std::optional<std::string> null_value = std::nullopt;
+    const std::shared_ptr<ObjDistributionData> object_distribution_data = get_object_distribution_data(*this);
+    return object_distribution_data ? object_distribution_data->getObjRepairIngestBaseUrl() : null_value;
+}
+
 const std::string &DistributionSession::getObjectAcquisitionMethod() const
 {
     std::shared_ptr<CreateReqData> create_req_data = distributionSessionReqData();
@@ -997,6 +1006,12 @@ DistributionSession &DistributionSession::distributionSessionReqData(const std::
 
     try {
         _refuseDistributionBaseUrlWithoutIngestBaseUrl(new_dist_session);
+    } catch (ModelException &err) {
+        ex.addInvalidParameter(err.parameter, err.what());
+    }
+
+    try {
+        _refuseUnusableRepairBaseUrls(new_dist_session);
     } catch (ModelException &err) {
         ex.addInvalidParameter(err.parameter, err.what());
     }
@@ -1853,6 +1868,27 @@ static void _refuseDistributionBaseUrlWithoutIngestBaseUrl(const std::shared_ptr
     }
 }
 
+/* The two object repair base URLs are for different ways of feeding the MBS AS, so a session names at most one, and the ingest endpoint of the MBS AS is
+ * the URL that the objects are published to, so it has to be one. */
+static void _refuseUnusableRepairBaseUrls(const std::shared_ptr<DistSession> &dist_session)
+{
+    // Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.5, table 6.1.6.2.5-1 (NOTE 6), and 3GPP TS 29.500 V19.7.1, clause 5.2.7.2.
+    const auto &obj_distr_data = dist_session->getObjDistributionData();
+    if (!obj_distr_data || !obj_distr_data.value()) return;
+    const auto &data = obj_distr_data.value();
+    if (data->getObjRepairIngestBaseUrl() && data->getObjRepairExpBaseUrl()) {
+        throw ModelException("objRepairIngestBaseUrl and objRepairExpBaseUrl are mutually exclusive", "DistributionSession",
+                             "distSession.objDistributionData.objRepairIngestBaseUrl", ProblemCause::OPTIONAL_IE_INCORRECT);
+    }
+    if (data->getObjRepairIngestBaseUrl()) {
+        const std::string problem = RepairForwarder::baseUrlProblem(*data->getObjRepairIngestBaseUrl());
+        if (!problem.empty()) {
+            throw ModelException("objRepairIngestBaseUrl is not usable as the MBS AS ingest endpoint: " + problem, "DistributionSession",
+                                 "distSession.objDistributionData.objRepairIngestBaseUrl", ProblemCause::OPTIONAL_IE_INCORRECT);
+        }
+    }
+}
+
 /* With mbstf.packetIngest naming a fixed port, every unicast packet session shares it and is told apart by the source
  * address and port of the Application Provider's tunnel. TS 29.581 V18.6.0 table 6.1.6.2.14-1, afEgressTunAddr: "The
  * MBSTF shall use this information to validate the source IP address and port of incoming packets pertaining to the MBS
@@ -1952,6 +1988,7 @@ static void _validate(const std::shared_ptr<DistSession> &dist_session)
             }
         }
         _refuseDistributionBaseUrlWithoutIngestBaseUrl(dist_session);
+        _refuseUnusableRepairBaseUrls(dist_session);
     } else {
         const auto &pkt_distr_mode = pkt_distr_data.value()->getPktDistributionOperatingMode();
         const auto &pkt_ingest_method = pkt_distr_data.value()->getPktIngestMethod();

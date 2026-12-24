@@ -35,6 +35,7 @@
 #include "mbstf-version.h"
 #include "AdmissionControl.hh"
 #include "RedirectControl.hh"
+#include "RepairForwarder.hh"
 #include "App.hh"
 #include "Controller.hh"
 #include "DistributionSession.hh"
@@ -184,6 +185,18 @@ bool Context::parseConfig()
                     const long long seconds_val = std::stoll(num_val, &idx);
                     if (idx != num_val.size() || seconds_val < 0) throw std::out_of_range("Bad configuration value at mbstf.repairRetentionSeconds");
                     repairRetention = std::chrono::seconds(seconds_val);
+                } else if (mbstf_key == "repairIngestMethod") {
+                    /* the HTTP method that publishes an object to the ingest endpoint of an MBS AS; see RepairForwarder.hh */
+                    Open5GSYamlIter method_iter(mbstf_iter);
+                    if (method_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairIngestMethod");
+                    const std::string method_name(method_iter.value());
+                    if (method_name == "PUT") {
+                        RepairForwarder::method() = RepairForwarder::Method::PUT;
+                    } else if (method_name == "POST") {
+                        RepairForwarder::method() = RepairForwarder::Method::POST;
+                    } else {
+                        throw std::out_of_range("Bad configuration value at mbstf.repairIngestMethod (PUT or POST)");
+                    }
                 } else if (mbstf_key == "repairMaxOctetsPerSession") {
                     Open5GSYamlIter octets_iter(mbstf_iter);
                     if (octets_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairMaxOctetsPerSession");

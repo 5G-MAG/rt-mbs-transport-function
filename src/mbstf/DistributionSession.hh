@@ -122,6 +122,8 @@ public:
      *  FECConfig), unset when the create request did not carry it. */
     std::optional<std::shared_ptr<reftools::mbstf::FECConfig>> getFecInformation() const;
     const std::optional<std::string> &getObjectIngestBaseUrl() const;
+    /** ObjDistributionData.objRepairIngestBaseUrl, the ingest endpoint of the MBS AS that the ingested objects are published to (TS 29.581 clause 6.1.6.2.5). */
+    const std::optional<std::string> &getObjectRepairIngestBaseUrl() const;
     const std::string &getObjectAcquisitionMethod() const;
     void setObjectIngestBaseUrl(std::string ingestBaseUrl);
     const std::optional<std::string> &getObjectAcquisitionPushId() const;
