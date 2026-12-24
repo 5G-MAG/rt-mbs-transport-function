@@ -189,6 +189,7 @@ Packet::Packet(const Packet &other)
     ,m_encapsulatedUdpOffset(other.m_encapsulatedUdpOffset)
     ,m_encapsulatedPayloadOffset(other.m_encapsulatedPayloadOffset)
     ,m_fragmentOffset(other.m_fragmentOffset)
+    ,m_destinationPort(other.m_destinationPort)
     ,m_moreFragments(other.m_moreFragments)
     ,m_haveEncapsulation(other.m_haveEncapsulation)
     ,m_originalIfc(other.m_originalIfc)
@@ -208,6 +209,7 @@ Packet::Packet(Packet &&other)
     ,m_encapsulatedUdpOffset(other.m_encapsulatedUdpOffset)
     ,m_encapsulatedPayloadOffset(other.m_encapsulatedPayloadOffset)
     ,m_fragmentOffset(other.m_fragmentOffset)
+    ,m_destinationPort(other.m_destinationPort)
     ,m_moreFragments(other.m_moreFragments)
     ,m_haveEncapsulation(other.m_haveEncapsulation)
     ,m_originalIfc(other.m_originalIfc)
@@ -227,6 +229,7 @@ Packet &Packet::operator=(const Packet &other)
     m_encapsulatedUdpOffset = other.m_encapsulatedUdpOffset;
     m_encapsulatedPayloadOffset = other.m_encapsulatedPayloadOffset;
     m_fragmentOffset = other.m_fragmentOffset;
+    m_destinationPort = other.m_destinationPort;
     m_moreFragments = other.m_moreFragments;
     m_haveEncapsulation = other.m_haveEncapsulation;
     m_originalIfc = other.m_originalIfc;
@@ -246,6 +249,7 @@ Packet &Packet::operator=(Packet &&other)
     m_encapsulatedUdpOffset = other.m_encapsulatedUdpOffset;
     m_encapsulatedPayloadOffset = other.m_encapsulatedPayloadOffset;
     m_fragmentOffset = other.m_fragmentOffset;
+    m_destinationPort = other.m_destinationPort;
     m_moreFragments = other.m_moreFragments;
     m_haveEncapsulation = other.m_haveEncapsulation;
     m_originalIfc = other.m_originalIfc;
@@ -254,6 +258,18 @@ Packet &Packet::operator=(Packet &&other)
     m_originalDestinationAddress = std::move(other.m_originalDestinationAddress);
     m_originalDestinationAddressLen = other.m_originalDestinationAddressLen;
     return *this;
+}
+
+Packet Packet::withPayload(const uint8_t *data, size_t length) const
+{
+    Packet result(data, length, m_haveEncapsulation);
+    result.m_originalIfc = m_originalIfc;
+    result.m_originalSourceAddress = m_originalSourceAddress;
+    result.m_originalSourceAddressLen = m_originalSourceAddressLen;
+    result.m_originalDestinationAddress = m_originalDestinationAddress;
+    result.m_originalDestinationAddressLen = m_originalDestinationAddressLen;
+    result.m_destinationPort = m_destinationPort;
+    return result;
 }
 
 bool Packet::operator==(const Packet &other) const

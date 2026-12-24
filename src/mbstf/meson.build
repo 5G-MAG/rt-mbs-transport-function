@@ -186,6 +186,8 @@ libmbstf_dist_sources = files('''
     Packet.hh
     PacketIngester.cc
     PacketIngester.hh
+    PacketMbmsFec.cc
+    PacketMbmsFec.hh
     PacketForwardOnlyController.cc
     PacketForwardOnlyController.hh
     PacketPacketisation.cc

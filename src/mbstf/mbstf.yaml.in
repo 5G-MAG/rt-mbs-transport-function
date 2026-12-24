@@ -362,6 +362,19 @@ mbstf:
     # to give, and then no endpoint is assigned. repairExposureBaseUrl says another base URL when the MBS AS reaches the server by a different
     # address or name, for instance behind a proxy or a NAT.
     #repairExposureBaseUrl: http://mbstf.example.org:8889
+    # FEC of a Packet Distribution Session (TS 26.346 clauses 8.2.2 and 8B.5.1, TS 26.502 clause B.3.2): a session whose fecInformation names the MBMS FEC
+    # scheme (fecScheme urn:ietf:rmt:fec:encoding:1; any other scheme is refused with 400) is sent as FEC source packets (the UDP payload followed by the
+    # Source FEC Payload ID) with FEC repair packets, in proxy mode and in forward-only mode. A source block is completed, and its repair packets sent,
+    # when the next payload would not fit, when sourceBlockMilliseconds (default 1000) have passed since its first payload, or when the session stops;
+    # fecOverHead of the session is the proportion of repair symbols to source symbols, in per cent. The specification leaves these values to the sender,
+    # and the receivers have to be given the first three in the Session Description (the FEC Object Transmission Information, TS 26.346 clause 8.2.2.14):
+    # symbolSize T in octets (default 512), maxSourceBlockLength MSBL in symbols (default 1000, 4 to 8191) and repairPort, the destination UDP port of the
+    # repair packets, which has to be a port of its own (default: the port next to the port of the flow, so 5001 for 5000, and 65534 for 65535).
+    #packetFec:
+    #  symbolSize: 512
+    #  maxSourceBlockLength: 1000
+    #  sourceBlockMilliseconds: 1000
+    #  repairPort: 5001
     # Redirection of object repair to a broadcast/multicast repair session (TS 26.346 clauses 9.3.7.1 and 9.3.7.3). How a repair server decides to do
     # it is left open by the specification, so nothing is redirected unless this block is present. requests repair requests (GET) for objects of one
     # Distribution Session within windowSeconds (default 60) make the MBS AS answer the requests that follow, for windowSeconds, with 302 and the

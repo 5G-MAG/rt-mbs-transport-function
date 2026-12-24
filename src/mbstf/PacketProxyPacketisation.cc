@@ -40,6 +40,8 @@ bool PacketProxyPacketisation::modifyPacket(Packet &buffer)
     auto src_str = opt_src_str.value();
     auto dest_str = m_ssm.destinationAddress();
     auto port = m_ssm.port();
+    /* A packet that is given a destination port of its own (a FEC repair packet) goes to it, and the rest of the header is that of the session. */
+    const in_port_t dest_port = buffer.destinationPort().value_or(port);
 
     auto src_addr = make_shared_sockaddr(AF_UNSPEC, src_str, port);
     if (!src_addr) return false;
@@ -52,13 +54,13 @@ bool PacketProxyPacketisation::modifyPacket(Packet &buffer)
 
         /* The IP header that this proxy makes is marked as the dscpMarking of the Distribution Session asks.
            Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.4. */
-        buffer.setEncapsulatedUdpHeader(&src_sin->sin_addr, port, &dest_sin->sin_addr, port, 64, false, m_trafficClass.value_or(0));
+        buffer.setEncapsulatedUdpHeader(&src_sin->sin_addr, port, &dest_sin->sin_addr, dest_port, 64, false, m_trafficClass.value_or(0));
         return true;
     } else if (src_addr->sa_family == AF_INET6) {
         auto src_sin6 = std::reinterpret_pointer_cast<struct sockaddr_in6>(src_addr);
         auto dest_sin6 = std::reinterpret_pointer_cast<struct sockaddr_in6>(dest_addr);
 
-        buffer.setEncapsulatedUdpHeader(&src_sin6->sin6_addr, port, &dest_sin6->sin6_addr, port, 64, m_trafficClass.value_or(0));
+        buffer.setEncapsulatedUdpHeader(&src_sin6->sin6_addr, port, &dest_sin6->sin6_addr, dest_port, 64, m_trafficClass.value_or(0));
         return true;
     }
 

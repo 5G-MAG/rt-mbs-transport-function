@@ -87,6 +87,15 @@ public:
     MbsAsIngest::Settings mbsAsIngest;
     /* mbstf.mbsAsPull: where the MBS AS fetches the objects that it does not hold from, when it ingests by pull; off unless it is given */
     MbsAsPull::Settings mbsAsPull;
+    /* mbstf.packetFec: what a Packet Distribution Session that has fecInformation takes from the operator for the MBMS FEC scheme (TS 26.346 clause 8.2.2):
+       the symbol size T and the maximum source block length MSBL of the FEC Object Transmission Information, which the Session Description of the
+       service has to give to the receivers, how long a source block may stay open, and the destination UDP port of the FEC repair packets. */
+    struct PacketFecOptions {
+        uint16_t symbolSize = 512;
+        uint16_t maxSourceBlockLength = 1000;
+        unsigned sourceBlockMilliseconds = 1000;
+        std::optional<uint16_t> repairPort;         /* unset: the port next to the destination port of the flow */
+    } packetFec;
     /* How long an object is kept for repair after it was stored, and the most octets kept for one Distribution Session. Both are set by
        mbstf.repairRetentionSeconds and mbstf.repairMaxOctetsPerSession. The defaults are the operator's to change: the retention has to outlast the
        back-off time of the clients (the MBSF announces it) plus the repair itself, and the octet limit is what a session may use. */
@@ -263,6 +272,7 @@ private:
     void parseRedirect(Open5GSYamlIter &iter);
     void parseMbsAsIngest(Open5GSYamlIter &iter);
     void parseMbsAsPull(Open5GSYamlIter &iter);
+    void parsePacketFec(Open5GSYamlIter &iter);
     void parseBroadcastRepair(Open5GSYamlIter &iter);
     void parseManifestHandlerGlobals(const std::string &pc_key, Open5GSYamlIter &iter);
     void parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter);

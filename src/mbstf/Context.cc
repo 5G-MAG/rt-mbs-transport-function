@@ -219,6 +219,11 @@ bool Context::parseConfig()
                     Open5GSYamlIter pull_iter(mbstf_iter);
                     if (pull_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull");
                     parseMbsAsPull(pull_iter);
+                } else if (mbstf_key == "packetFec") {
+                    /* the symbol size, source block length, source block duration and repair port of the MBMS FEC scheme of a Packet Distribution Session; see Context.hh */
+                    Open5GSYamlIter packet_fec_iter(mbstf_iter);
+                    if (packet_fec_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.packetFec");
+                    parsePacketFec(packet_fec_iter);
                 } else if (mbstf_key == "broadcastRepair") {
                     /* the redirection of repair requests to a broadcast/multicast repair session; see RepairRedirect.hh */
                     Open5GSYamlIter repair_iter(mbstf_iter);
@@ -486,6 +491,44 @@ void Context::parseMbsAsPull(Open5GSYamlIter &iter)
     }
     if (!settings.enabled()) throw std::out_of_range("mbstf.mbsAsPull needs an origin, or sessions that have a baseUrl");
     mbsAsPull = settings;
+}
+
+void Context::parsePacketFec(Open5GSYamlIter &iter)
+{
+    PacketFecOptions options;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (key == "symbolSize" || key == "maxSourceBlockLength" || key == "sourceBlockMilliseconds" || key == "repairPort") {
+            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.packetFec." + key);
+            const std::string text(child.value());
+            size_t idx = 0;
+            long value = 0;
+            try {
+                value = std::stol(text, &idx);
+            } catch (const std::logic_error &) {
+                throw std::out_of_range("Bad configuration value at mbstf.packetFec." + key);
+            }
+            if (idx != text.size()) throw std::out_of_range("Bad configuration value at mbstf.packetFec." + key);
+            if (key == "symbolSize") {
+                if (value < 1 || value > 65535) throw std::out_of_range("Bad configuration value at mbstf.packetFec.symbolSize: it is 1 to 65535 octets");
+                options.symbolSize = static_cast<uint16_t>(value);
+            } else if (key == "maxSourceBlockLength") {
+                /* RFC 6681 clause 6.2.1.2 limits it to less than 8192 for the Raptor scheme, and RFC 5053 clause 5.7 starts a source block at 4 symbols. */
+                if (value < 4 || value > 8191) throw std::out_of_range("Bad configuration value at mbstf.packetFec.maxSourceBlockLength: it is 4 to 8191 symbols");
+                options.maxSourceBlockLength = static_cast<uint16_t>(value);
+            } else if (key == "sourceBlockMilliseconds") {
+                if (value < 1 || value > 3600000) throw std::out_of_range("Bad configuration value at mbstf.packetFec.sourceBlockMilliseconds: it is 1 to 3600000");
+                options.sourceBlockMilliseconds = static_cast<unsigned>(value);
+            } else {
+                if (value < 1 || value > 65535) throw std::out_of_range("Bad configuration value at mbstf.packetFec.repairPort: it is a UDP port, 1 to 65535");
+                options.repairPort = static_cast<uint16_t>(value);
+            }
+        } else {
+            ogs_warn("Unknown key `mbstf.packetFec.%s` in configuration", key.c_str());
+        }
+    }
+    packetFec = options;
 }
 
 void Context::parseBroadcastRepair(Open5GSYamlIter &iter)

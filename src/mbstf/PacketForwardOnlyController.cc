@@ -25,6 +25,7 @@
 #include "PacketController.hh"
 #include "PacketForwardPacketisation.hh"
 #include "PacketIngester.hh"
+#include "PacketMbmsFec.hh"
 #include "PacketScheduler.hh"
 #include "utilities.hh"
 #include "openapi/model/CreateReqData.h"
@@ -53,17 +54,43 @@ PacketForwardOnlyController::~PacketForwardOnlyController()
 // protected:
 void PacketForwardOnlyController::setPacketFEC()
 {
-    // no FEC implemented yet
+    try {
+        if (const auto settings = fecSettings()) packetFEC(std::make_shared<PacketMbmsFec>(*settings));
+    } catch (const std::exception &ex) {
+        ogs_error("The FEC of the Distribution Session cannot be set up, the session would send no protection: %s", ex.what());
+    }
 }
 
 void PacketForwardOnlyController::unsetPacketFEC()
 {
-    // no FEC implemented yet
+    packetFEC(std::shared_ptr<PacketFEC>());
 }
 
 void PacketForwardOnlyController::reconfigurePacketFEC()
 {
-    // no FEC implemented yet
+    try {
+        const auto settings = fecSettings();
+        auto fec = std::dynamic_pointer_cast<PacketMbmsFec>(packetFEC());
+        if (!settings) {
+            if (fec) unsetPacketFEC();
+        } else if (fec) {
+            fec->reconfigure(*settings);
+        } else if (packetPacketiser()) {
+            setPacketFEC(); // the session is past its set-up and has been given the FEC by an update
+        }
+    } catch (const std::exception &ex) {
+        ogs_error("The FEC of the Distribution Session cannot be changed: %s", ex.what());
+    }
+}
+
+std::optional<PacketMbmsFec::Settings> PacketForwardOnlyController::fecSettings() const
+{
+    const auto &dist_session = distributionSession();
+    const SsmPort ssm;
+    const auto &tun_endpoint = dist_session.getTunnelAddr();
+    const in_port_t tun_port = dist_session.getTunnelPortNumber();
+    const size_t mtu = static_cast<size_t>(tunnelled_inner_packet_mtu(ssm, tun_endpoint, tun_port));
+    return PacketMbmsFec::settingsOf(dist_session, true, mtu);
 }
 
 void PacketForwardOnlyController::setPacketPacketisation()

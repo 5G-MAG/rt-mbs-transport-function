@@ -159,6 +159,16 @@ test('test_dscp_marking_packet_session',
     executable('testDscpMarkingPacketSession', 'test_9172573cfbe5_dscp_marking_packet_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
 
+# Packet Distribution Method: the FEC stage of the packet pipeline adds the MBMS FEC scheme (TS 26.346 clause 8.2.2) in proxy and forward-only mode, see the test's own file comment.
+test('test_packet_fec_stage',
+    executable('testPacketFecStage', 'test_cd1e27bf947d_packet_fec_stage.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Packet Distribution Method: a Packet Distribution Session with fecInformation sends FEC source packets and FEC repair packets from the Nmb2 request to the tunnel, see the test's own file comment.
+test('test_packet_fec_daemon',
+    executable('testPacketFecDaemon', 'test_cd1e27bf947d_packet_fec_daemon.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads'), boost_dep, rt_libflute_dep, libuuid_dep])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
 # Object Distribution Method: the dscpMarking of a Distribution Session marks the packets that the FLUTE Transmitter of the carousel and list packagers sends, see the test's own file comment.
 test('test_dscp_marking_object_session',
     executable('testDscpMarkingObjectSession', 'test_9172573cfbe5_dscp_marking_object_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])

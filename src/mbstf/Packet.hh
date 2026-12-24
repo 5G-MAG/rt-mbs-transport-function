@@ -17,6 +17,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,16 @@ public:
     bool setEncapsulatedUdpHeader(struct in6_addr *source_address, in_port_t source_port, struct in6_addr *dest_address, in_port_t dest_port, uint8_t ttl = 64, uint8_t traffic_class = 0);
     bool setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t source_port, struct in_addr *dest_address, in_port_t dest_port, uint8_t ttl = 64, bool do_not_fragment = false, uint8_t tos = 0);
 
+    /** The UDP destination port that the packetisation gives this packet instead of the port of the session, when it makes the UDP header of the packet
+     *  (the FEC repair packets of a packet flow go to a destination port of their own). Unset: the port of the session. */
+    const std::optional<in_port_t> &destinationPort() const { return m_destinationPort; };
+    Packet &destinationPort(const std::optional<in_port_t> &port) { m_destinationPort = port; return *this; };
+
+    /** A new packet that carries the octets given where this one carries its payload (an IP packet, when this one has the IP and UDP headers of its own),
+     *  and that is received from and for the addresses that this one was, so that a reply (the ICMP message of a packet that is too big) can still go to
+     *  the sender. */
+    Packet withPayload(const uint8_t *data, size_t length) const;
+
     size_t size() const { return m_payloadEndOffset - m_payloadOffset; };
     DataView payload() const { return DataView(m_packet, m_payloadOffset, m_payloadEndOffset - m_payloadOffset); };
 
@@ -129,6 +140,7 @@ private:
     size_t m_encapsulatedUdpOffset; // equals m_encapsulatedIpOffset + sizeof(iphdr) or 0 if encapsulated UDP not present
     size_t m_encapsulatedPayloadOffset; // equals m_encapsulatedUdpOffset + sizeof(udphdr) or 0 if encapsulation not present
     size_t m_fragmentOffset;
+    std::optional<in_port_t> m_destinationPort;
     bool m_moreFragments;
     bool m_haveEncapsulation;
     int m_originalIfc;
