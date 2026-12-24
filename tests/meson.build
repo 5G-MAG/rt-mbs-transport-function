@@ -242,3 +242,8 @@ test('test_established_after_initial_object',
 test('test_initial_object_daemon',
     executable('testInitialObjectDaemon', 'test_33cb49a5a6b8_initial_object_daemon.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# PacketIngester on the loopback interface: the unicast tunnel and the source-specific multicast ingest of the Packet Distribution Method (TS 23.247 clause 6.7), see the test's own file comment.
+test('test_packet_ingester_loopback',
+    executable('testPacketIngesterLoopback', 'test_85d35146f446_packet_ingester_loopback.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
