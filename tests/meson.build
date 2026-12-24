@@ -352,3 +352,8 @@ test('test_object_protection_rules',
 test('test_object_protection',
     executable('testObjectProtection', 'test_07e4c5643a83_object_protection.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# What the MBS AS hosts of an object that is sent protected with the MTK is the DCF that the session carries, see the test's own file comment.
+test('test_repair_of_protected_object',
+    executable('testRepairOfProtectedObject', 'test_07e4c5643a83_repair_of_protected_object.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl', required: true)])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
