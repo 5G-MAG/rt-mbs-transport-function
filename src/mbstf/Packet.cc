@@ -517,7 +517,9 @@ Packet &Packet::recalculateEncapsulatedSizesAndChecksums()
         ip4->check = checksum(ip4, sizeof(iphdr));
     } else if (ip4->version == 6) {
         struct ip6_hdr *ip6 = reinterpret_cast<struct ip6_hdr*>(ip4);
-        ip6->ip6_plen = htons(m_payloadEndOffset - m_encapsulatedIpOffset);
+        // The Payload Length of the IPv6 header is the rest of the packet after that header, which does not have the 40 octets of the header in it.
+        // Basis: RFC 8200, section 3.
+        ip6->ip6_plen = htons(static_cast<uint16_t>(m_payloadEndOffset - m_encapsulatedIpOffset - sizeof(ip6_hdr)));
     }
     return *this;
 }

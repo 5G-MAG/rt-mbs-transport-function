@@ -17,6 +17,7 @@
 #include "common.hh"
 #include "Packet.hh"
 
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/ip6.h>
 #include <netinet/udp.h>
@@ -105,8 +106,30 @@ static void testFromMessage(const std::vector<ExtensionHeader> &extensions, cons
     checkFragmentation(packet, bytes.size(), headers_length, "message, " + what);
 }
 
+/* RFC 8200 section 3 gives the Payload Length of the IPv6 header as the length of the rest of the packet after the IPv6 header, in octets, so
+ * with the extension headers and the payload but not the 40 octets of the IPv6 header. The header that the packet proxy makes, and the header of a
+ * fragment, were given the length of the whole packet. */
+static void testPayloadLength()
+{
+    struct in6_addr src, dst;
+    inet_pton(AF_INET6, "2001:db8::1", &src);
+    inet_pton(AF_INET6, "ff3e::1", &dst);
+    std::vector<uint8_t> payload(100, 0x5a);
+    Packet packet(payload.data(), payload.size(), false);
+    packet.setEncapsulatedUdpHeader(&src, 5000, &dst, 5000);
+    auto bytes = packet.payload();
+    const size_t whole = bytes.size();
+    auto plen = [](const uint8_t *p) { return (static_cast<size_t>(p[4]) << 8) | p[5]; };
+    check(whole == sizeof(ip6_hdr) + sizeof(udphdr) + 100, "payload length: the packet is the IPv6 header, the UDP header and the payload");
+    check(plen(bytes.data()) == sizeof(udphdr) + 100, "payload length: the header that the proxy makes gives the UDP header and the payload, not the IPv6 header too");
+
+    Packet fragment = packet.fragmentData(80);
+    check(fragment.size() > 0 && plen(fragment.payload().data()) == fragment.size() - sizeof(ip6_hdr), "payload length: the header of a fragment gives the rest of the fragment after the IPv6 header");
+}
+
 int main()
 {
+    testPayloadLength();
     const std::vector<std::pair<std::string, std::vector<ExtensionHeader>>> cases = {
         {"no extension header", {}},
         {"one Hop-by-Hop header of 8 octets", {{IPPROTO_HOPOPTS, 0}}},
