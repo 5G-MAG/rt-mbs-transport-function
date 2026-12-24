@@ -12,6 +12,7 @@
  * https://drive.google.com/file/d/1cinCiA778IErENZ3JN52VFW-1ffHpx7Z/view
  */
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -79,6 +80,10 @@ public:
 
     const struct sockaddr &localSockAddr() const;
     
+    /** Have the callback called once, with the first packet that the ingester hands on, from the thread that received it. Replaces a callback that has
+     *  not been called yet; an empty function takes it off. A callback that has been called is not called again until it is set again. */
+    void onFirstPacket(std::function<void()> callback);
+
     bool start();
     bool isStarted() const;
     bool stop();
@@ -92,6 +97,7 @@ private:
     static std::unique_lock<std::recursive_mutex> lockSharedLink(PacketIngester &other);
     static void sharedReceiver();
     void deliverShared(struct msghdr &msg, size_t bytes);
+    void handOn(Packet &packet);
     void leaveShared();
     bool startWorker();
     bool stopWorker();
@@ -105,6 +111,12 @@ private:
     std::shared_ptr<struct sockaddr> m_remoteAddr;
     ThreadedWorker m_worker;
     std::shared_ptr<SharedLink> m_sharedLink; //!< set when this session uses the shared ingest port
+
+    struct FirstPacketHook {
+        std::mutex mtx;
+        std::function<void()> callback;
+    };
+    std::shared_ptr<FirstPacketHook> m_firstPacket; //!< see onFirstPacket(); shared so that the receiver thread and a move do not meet
 };
 
 MBSTF_NAMESPACE_STOP

@@ -342,6 +342,9 @@ mbstf:
     # only once the first object it pulls has been ingested. A first object that cannot be fetched is reported as DATA_INGEST_FAILURE, and the session
     # then stays INACTIVE (TS 26.502 clause 5.3, step 13 and its NOTE 2). Off by default: the session is ESTABLISHED as the ingest is started.
     #objectSessionRequiresInitialObject: false
+    # Whether a Packet Distribution Session is reported ESTABLISHED (DATA_INGEST_SESSION_ESTABLISHED) only once the first packet has been received through
+    # its ingest tunnel or multicast group (TS 26.502 clause 4.6.1, NOTE). Off by default: the session is ESTABLISHED as the ingest is started.
+    #packetSessionRequiresFirstPacket: false
     totalMaxBitRateSoftLimit: 1000 # 1Gbps
     #pathMtu: 1500
     consecutiveIngestFailuresBeforeDeactivate: 5

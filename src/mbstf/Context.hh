@@ -211,6 +211,13 @@ public:
      * as the ingest is started, as it always was.
      */
     bool objectSessionRequiresInitialObject;
+    /** Whether a Packet Distribution Session is reported ESTABLISHED only once the first packet has been received through its ingest tunnel.
+     *
+     * TS 26.502 V19.6.0 clause 4.6.1 (NOTE) says that establishing the ingest of the Packet Distribution Method may require a data ingest tunnel to be
+     * established and at least one data packet to be received through it. As for objectSessionRequiresInitialObject, the choice is the operator's
+     * (mbstf.packetSessionRequiresFirstPacket) and false by default.
+     */
+    bool packetSessionRequiresFirstPacket;
     static constexpr std::chrono::milliseconds kDefaultMinimumObjectExpiry{10000};
     struct {
         /** The maximum time allowed before the manifest will be transmitted again

@@ -107,7 +107,10 @@ void PacketController::establishInactiveInputs()
             try {
                 m_ingester = PacketIngester(listen, remote, is_encap);
             } catch (const std::error_condition &ex) {
+                /* The session cannot take its packets, so it is reported as one that failed to start (see Controller::ingestFailedDuringSetUp()).
+                   Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.8.1. */
                 ogs_error("Unable to create PacketIngester: %s", ex.message().c_str());
+                m_ingestFailedDuringSetUp = true;
                 return;
             }
             publish_ingest_address(pkt_distr_data, m_ingester.localSockAddr(), is_encap);
@@ -124,9 +127,20 @@ void PacketController::establishInactiveInputs()
     m_scheduler.stop();
 }
 
+bool PacketController::requiresInitialData() const
+{
+    return App::self().context()->packetSessionRequiresFirstPacket;
+}
+
 void PacketController::establishActiveInputs()
 {
     /* Established state for DistSession */
+    if (requiresInitialData()) {
+        /* The first packet is what makes the session ESTABLISHED. Basis: 3GPP TS 26.502 V19.6.0, clause 4.6.1. */
+        m_ingester.onFirstPacket([this]() { distributionSession().initialDataIngested(); });
+    } else {
+        m_ingester.onFirstPacket(nullptr);
+    }
     m_ingester.start();
 }
 

@@ -69,6 +69,7 @@ Context::Context()
     ,maxConcurrentPullIngesters(kDefaultMaxConcurrentPullIngesters)
     ,minimumObjectExpiry(kDefaultMinimumObjectExpiry)
     ,objectSessionRequiresInitialObject(false)
+    ,packetSessionRequiresFirstPacket(false)
     ,manifestGlobals()
 {
 }
@@ -288,6 +289,12 @@ bool Context::parseConfig()
                         throw std::out_of_range("Bad configuration node at mbstf.objectSessionRequiresInitialObject");
                     }
                     objectSessionRequiresInitialObject = initial_object_iter.valueBool();
+                } else if (mbstf_key == "packetSessionRequiresFirstPacket") {
+                    Open5GSYamlIter first_packet_iter(mbstf_iter);
+                    if (first_packet_iter.type() != YAML_SCALAR_NODE) {
+                        throw std::out_of_range("Bad configuration node at mbstf.packetSessionRequiresFirstPacket");
+                    }
+                    packetSessionRequiresFirstPacket = first_packet_iter.valueBool();
                 } else if (mbstf_key == "manifestHandler") {
                     Open5GSYamlIter manifest_handler_iter(mbstf_iter);
                     if (manifest_handler_iter.type() == YAML_MAPPING_NODE) {

@@ -49,6 +49,9 @@ public:
         reconfigurePacketScheduler();
     };
 
+    virtual bool ingestFailedDuringSetUp() const override { return m_ingestFailedDuringSetUp; };
+    virtual bool requiresInitialData() const override;
+
     virtual void establishInactiveInputs(); /* Inactive state for DistSession */
     virtual void establishActiveInputs();   /* Established state for DistSession */
     virtual void activateOutput();          /* Active state for DistSession */
@@ -95,6 +98,7 @@ private:
     void reconfigurePacketScheduler();
 
     PacketIngester m_ingester;
+    bool m_ingestFailedDuringSetUp = false; //!< the unicast ingester could not be created, which is reported as a failure of the session to start
     bool m_ingestAddressPending = false; //!< a shared-port ingester is attached and its address is not yet in the session's pktDistributionData
     std::shared_ptr<PacketFEC> m_fec;
     std::shared_ptr<PacketPacketisation> m_packetiser;

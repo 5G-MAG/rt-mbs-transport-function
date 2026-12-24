@@ -341,6 +341,7 @@ PacketIngester::PacketIngester(PacketIngester &&other, std::unique_lock<std::rec
     ,m_remoteAddr(std::move(other.m_remoteAddr))
     ,m_worker()
     ,m_sharedLink(std::move(other.m_sharedLink))
+    ,m_firstPacket(std::move(other.m_firstPacket))
 {
     //ogs_debug("Move constructor");
     other.stopWorker();
@@ -376,6 +377,7 @@ PacketIngester &PacketIngester::operator=(PacketIngester &&other)
     m_localAddr = std::move(other.m_localAddr);
     m_remoteAddr = std::move(other.m_remoteAddr);
     m_sharedLink = std::move(other.m_sharedLink);
+    m_firstPacket = std::move(other.m_firstPacket);
     if (m_sharedLink) {
         std::lock_guard<std::recursive_mutex> lock(m_sharedLink->mtx);
         m_sharedLink->ingester = this;
@@ -395,6 +397,29 @@ bool PacketIngester::processEvent(const std::shared_ptr<PacketEvent> &event)
         sendICMPNeedSmallerMTU(too_large_event->expectedMTU(), packet);
     }
     return false;
+}
+
+void PacketIngester::onFirstPacket(std::function<void()> callback)
+{
+    if (!m_firstPacket) {
+        if (!callback) return;
+        m_firstPacket = std::make_shared<FirstPacketHook>();
+    }
+    std::lock_guard<std::mutex> lock(m_firstPacket->mtx);
+    m_firstPacket->callback = std::move(callback);
+}
+
+void PacketIngester::handOn(Packet &packet)
+{
+    sendPacket(packet);
+    const std::shared_ptr<FirstPacketHook> hook = m_firstPacket;
+    if (!hook) return;
+    std::function<void()> callback;
+    {
+        std::lock_guard<std::mutex> lock(hook->mtx);
+        callback.swap(hook->callback);
+    }
+    if (callback) callback();
 }
 
 bool PacketIngester::start()
@@ -470,7 +495,7 @@ void PacketIngester::deliverShared(struct msghdr &msg, size_t bytes)
 {
     msg.msg_iov->iov_len = bytes;
     Packet pkt{&msg, m_localAddr, m_encapsulatedPackets};
-    sendPacket(pkt);
+    handOn(pkt);
 }
 
 void PacketIngester::leaveShared()
@@ -600,7 +625,7 @@ bool PacketIngester::startWorker()
                         //ogs_debug("Packet matches expected source, sending onward");
                         msg.msg_iov->iov_len = bytes;
                         Packet pkt{&msg, m_localAddr, m_encapsulatedPackets};
-                        sendPacket(pkt);
+                        handOn(pkt);
                     } else {
                         char buf[INET6_ADDRSTRLEN + 6];
                         if (inet_sockaddr_to_str(from_sa, buf, sizeof(buf))) {

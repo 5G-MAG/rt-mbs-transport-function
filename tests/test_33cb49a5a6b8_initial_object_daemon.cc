@@ -21,6 +21,12 @@
  * has it ACTIVE even when that is what was requested; an origin that answers has the session reported ESTABLISHED and then taken to the requested state.
  * Without the option the session is ESTABLISHED, and goes on to ACTIVE, at once, whether or not the origin answers.
  *
+ * The Packet Distribution Method has the same rule for its first packet, which is case 900b2f236374 (ProjectTrackers #274): with
+ * mbstf.packetSessionRequiresFirstPacket a session is reported ESTABLISHED when the first packet of the Application Provider has come in through the unicast
+ * tunnel, and a packet of another source does not count.
+ *
+ * TS 26.502 V19.6.0 clause 4.6.1: “In the case of the Packet Distribution Method, successful establishment of the MBS User Data Ingest Session may require a data ingest tunnel to be established successfully with the MBS Application Provider at reference point Nmb8 and receipt of at least one data packet through that tunnel.”
+ *
  * The messages of the log that the checks look for are the ones of DistributionSession::initialDataIngested() ("the initial data of the ingest has arrived"),
  * of ObjectController::processEvent() ("could not be ingested") and of the ACTIVE state of the session ("entering ACTIVE state", debug level).
  */
@@ -340,6 +346,74 @@ static void without_the_option_the_session_is_established_and_active_at_once(con
     check(log.find(FAILED_LOG) == std::string::npos, "the first fetch that fails does not stop the session from being established");
 }
 
+/* A Packet Distribution Session (proxy mode, unicast ingest) whose Application Provider sends from the loopback address and the port given. */
+static std::string packetSession(const std::string &id, const std::string &state, unsigned source_port)
+{
+    return R"({"distSession": {"distSessionId": ")" + id + R"(", "distSessionState": ")" + state + R"(",
+        "mbUpfTunAddr": {"ipv4Addr": "127.0.0.7", "portNumber": 5678}, "mbr": "10 Mbps",
+        "upTrafficFlowInfo": {"transportSessionId": 1001, "srcIpAddr": {"ipv4Addr": "127.0.0.7"},
+                              "destIpAddr": {"ipv4Addr": "232.0.0.1"}, "portNumber": 5000},
+        "pktDistributionData": {"pktDistributionOperatingMode": "PACKET_PROXY", "pktIngestMethod": "UNICAST",
+                                "mbStfIngestAddr": {"afEgressTunAddr": {"ipv4Addr": "127.0.0.1", "portNumber": )" + std::to_string(source_port) + R"(}}}}})";
+}
+
+/* A UDP socket on the loopback address, which gives its port. */
+static int udpSocket(unsigned &port)
+{
+    const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in a{};
+    a.sin_family = AF_INET;
+    inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    bind(fd, reinterpret_cast<struct sockaddr *>(&a), sizeof(a));
+    socklen_t len = sizeof(a);
+    getsockname(fd, reinterpret_cast<struct sockaddr *>(&a), &len);
+    port = ntohs(a.sin_port);
+    return fd;
+}
+
+static void a_packet_session_is_established_when_its_first_packet_has_arrived(const std::string &daemon)
+{
+    unsigned source_port = 0, stranger_port = 0;
+    const int source = udpSocket(source_port);
+    const int stranger = udpSocket(stranger_port);
+    const unsigned api_port = freePort();
+    Daemon running(daemon, configuration(api_port, "  packetSessionRequiresFirstPacket: true\n"), "packets-required");
+    const std::string url = base(api_port);
+    waitForDaemon(url);
+
+    const Reply created = request("POST", url, packetSession(ID, "ESTABLISHED", source_port));
+    check(created.answered && created.status == 201, "with the option set a Packet Distribution Session is created (201, got " + std::to_string(created.status) + ")");
+    std::smatch listen;
+    const bool found = std::regex_search(created.body, listen, std::regex("\"mbStfListenAddr\"\\s*:\\s*\\{[^}]*\"ipv4Addr\"\\s*:\\s*\"([0-9.]+)\"[^}]*\"portNumber\"\\s*:\\s*([0-9]+)")) ||
+                       std::regex_search(created.body, listen, std::regex("\"mbStfListenAddr\"\\s*:\\s*\\{[^}]*\"portNumber\"\\s*:\\s*([0-9]+)[^}]*\"ipv4Addr\"\\s*:\\s*\"([0-9.]+)\""));
+    if (!found) std::printf("      the answer: %s\n", created.body.substr(0, 600).c_str());
+    check(found, "the answer names the address that the ingest listens on");
+    if (found) {
+        // the group 1 and 2 of the match are the address and the port, in the order that the answer has them
+        const bool address_first = std::string(listen[1]).find('.') != std::string::npos;
+        const std::string address = address_first ? std::string(listen[1]) : std::string(listen[2]);
+        const unsigned port = static_cast<unsigned>(std::stoul(address_first ? std::string(listen[2]) : std::string(listen[1])));
+        struct sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = htons(port);
+        inet_pton(AF_INET, address.c_str(), &to.sin_addr);
+
+        std::this_thread::sleep_for(2s);
+        check(running.log().find(ESTABLISHED_LOG) == std::string::npos, "no packet has come in, and the session is not reported ESTABLISHED");
+        const char data[] = "not from the source";
+        const ssize_t sent_stranger = sendto(stranger, data, sizeof(data), 0, reinterpret_cast<struct sockaddr *>(&to), sizeof(to));
+        (void)sent_stranger;
+        std::this_thread::sleep_for(1s);
+        check(running.log().find(ESTABLISHED_LOG) == std::string::npos, "a packet from another source than the Application Provider's does not make it ESTABLISHED");
+        const char first[] = "first packet";
+        const ssize_t sent = sendto(source, first, sizeof(first), 0, reinterpret_cast<struct sockaddr *>(&to), sizeof(to));
+        (void)sent;
+        check(running.waitForLog(ESTABLISHED_LOG, 10s), "the first packet of the Application Provider makes the session ESTABLISHED");
+    }
+    close(source);
+    close(stranger);
+}
+
 static void an_origin_that_answers_has_the_session_established_and_then_active(const std::string &daemon)
 {
     Origin origin(Origin::ANSWERS);
@@ -373,6 +447,7 @@ int main(int argc, char **argv)
     an_origin_that_answers_has_the_session_established_and_then_active(daemon);
     an_origin_that_never_answers_leaves_the_session_inactive(daemon);
     without_the_option_the_session_is_established_and_active_at_once(daemon);
+    a_packet_session_is_established_when_its_first_packet_has_arrived(daemon);
 
     curl_global_cleanup();
     std::filesystem::remove_all(g_dir);
