@@ -20,11 +20,13 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <random>
 #include <sstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "ogs-sbi.h" // include before "common.hh" to ensure correct logging domain
 
@@ -47,6 +49,20 @@ bool MbsAsServer::splitUrl(const std::string &url, std::string &session_id, std:
 }
 
 namespace {
+
+/* What the request handler needs, which lives as long as the daemon does. */
+struct MbsAsContext {
+    std::shared_ptr<RepairRegistry> registry;
+    std::string serverHeader;
+    MbsAsIngest::Settings ingest;
+};
+
+/* A publication that is being received: the request that is refused as soon as its header fields say so is kept as \p status, and the body that
+   comes after it is dropped. */
+struct Upload {
+    unsigned status = 0;
+    std::vector<unsigned char> body;
+};
 
 std::optional<std::string> requestHeader(struct MHD_Connection *connection, const char *name)
 {
@@ -82,20 +98,104 @@ MHD_Result queue(struct MHD_Connection *connection, const mbsas::Reply &reply, c
     return result;
 }
 
+/* A request is over, whatever the way it ended: what was kept for the publication of it goes. */
+void requestCompleted(void *, struct MHD_Connection *, void **con_cls, enum MHD_RequestTerminationCode)
+{
+    delete static_cast<Upload *>(*con_cls);
+    *con_cls = nullptr;
+}
+
+std::string trimmed(std::string text)
+{
+    const auto first = text.find_first_not_of(" \t");
+    if (first == std::string::npos) return std::string();
+    text.erase(0, first);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.pop_back();
+    return text;
+}
+
+/* A publication of an object to the MBS AS (PUT or POST), taken in as the request comes: the object is kept at the session and path of the URL, with the
+   Content-Type of the request as its media type and its ETag, if it has one, as its entity tag. The answer is 201 for an object that was not held and 204
+   for one that is replaced, as RFC 9110 clause 9.3.4 gives for PUT; one that is refused is answered 403 (the client is not one that may publish), 404 (the
+   URL has no session or no path), 400 (a Content-Range, which a PUT must not carry), 413 (more than a session may keep) or 507 (nothing can be kept).
+   Basis: 3GPP TS 26.502 V19.6.0, clause 4.3.4. */
+MHD_Result publication(MbsAsContext &context, struct MHD_Connection *connection, const std::string &url, const char *upload_data,
+                       size_t *upload_data_size, void **con_cls, const std::function<MHD_Result(const mbsas::Reply &)> &answer)
+{
+    auto *upload = static_cast<Upload *>(*con_cls);
+    if (!upload) {
+        // The header fields are in; what they allow to be decided is decided here, so that a body that is refused is not kept.
+        upload = new Upload;
+        *con_cls = upload;
+        const union MHD_ConnectionInfo *peer = MHD_get_connection_info(connection, MHD_CONNECTION_INFO_CLIENT_ADDRESS);
+        std::string session_id, path;
+        const auto length = requestHeader(connection, "Content-Length");
+        if (!peer || !context.ingest.allows(peer->client_addr)) {
+            upload->status = 403;
+        } else if (!MbsAsServer::splitUrl(url, session_id, path) || path.back() == '/') {
+            upload->status = 404;
+        } else if (requestHeader(connection, "Content-Range")) {
+            upload->status = 400;
+        } else if (length && !length->empty() && length->find_first_not_of("0123456789") == std::string::npos && length->size() <= 18 &&
+                   std::stoull(*length) > context.registry->maxOctetsPerSession()) {
+            upload->status = 413;
+        }
+        return MHD_YES;
+    }
+    if (*upload_data_size != 0) {
+        if (!upload->status) {
+            if (upload->body.size() + *upload_data_size > context.registry->maxOctetsPerSession()) {
+                upload->status = 413;
+                std::vector<unsigned char>().swap(upload->body);
+            } else {
+                upload->body.insert(upload->body.end(), upload_data, upload_data + *upload_data_size);
+            }
+        }
+        *upload_data_size = 0;
+        return MHD_YES;
+    }
+
+    mbsas::Reply reply;
+    if (upload->status) {
+        reply.status = upload->status;
+        return answer(reply);
+    }
+    std::string session_id, path;
+    MbsAsServer::splitUrl(url, session_id, path);
+    RepairObjectStore::Object object;
+    object.data = std::make_shared<const RepairObjectStore::Data>(std::move(upload->body));
+    object.mediaType = trimmed(requestHeader(connection, "Content-Type").value_or(std::string()));
+    object.entityTag = trimmed(requestHeader(connection, "ETag").value_or(std::string()));
+    object.lastModified = std::chrono::system_clock::now();
+    const auto now = RepairObjectStore::clock_type::now();
+    const bool replaces = context.registry->get(session_id, path, now) != nullptr;
+    if (!context.registry->put(session_id, path, std::move(object), now)) {
+        reply.status = 507;
+    } else {
+        reply.status = replaces ? 204 : 201;
+    }
+    return answer(reply);
+}
+
 }  // namespace
 
 static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, const char *url, const char *method,
                                 const char *version, const char *upload_data, size_t *upload_data_size, void **con_cls)
 {
-    auto *server = static_cast<std::pair<std::shared_ptr<RepairRegistry>, std::string> *>(cls);
+    auto *server = static_cast<MbsAsContext *>(cls);
     const std::string http_method(method ? method : "");
     const std::string request_url(url ? url : "");
     /* Every answer is logged at debug level with the request that was made and the status given, which is what shows a repair at work. */
     auto answer = [&](const mbsas::Reply &reply) -> MHD_Result {
         const char *range = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Range");
         ogs_debug("MBS AS: %s %s%s%s -> %u (%zu octets)", http_method.c_str(), request_url.c_str(), range ? " Range: " : "", range ? range : "", reply.status, reply.body.size());
-        return queue(connection, reply, server->second);
+        return queue(connection, reply, server->serverHeader);
     };
+
+    // The objects that the MBSTF publishes are taken in, when the server is set to ingest them.
+    if ((http_method == "PUT" || http_method == "POST") && server->ingest.enabled && request_url != mbsas::timeservice::path()) {
+        return publication(*server, connection, request_url, upload_data, upload_data_size, con_cls, answer);
+    }
 
     // A request has no body here; one that carries data has it taken and ignored, as libmicrohttpd asks of a handler.
     if (*upload_data_size != 0) {
@@ -106,7 +206,7 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
     if (http_method != "GET" && http_method != "HEAD") {
         mbsas::Reply reply;
         reply.status = 405;
-        reply.headers.emplace_back("Allow", "GET, HEAD");
+        reply.headers.emplace_back("Allow", server->ingest.enabled ? "GET, HEAD, PUT, POST" : "GET, HEAD");
         return answer(reply);
     }
 
@@ -117,7 +217,7 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
     std::string session_id, path;
     std::shared_ptr<const RepairObjectStore::Object> object;
     if (url && MbsAsServer::splitUrl(url, session_id, path)) {
-        object = server->first->get(session_id, path, RepairObjectStore::clock_type::now());
+        object = server->registry->get(session_id, path, RepairObjectStore::clock_type::now());
     }
     if (!object) {
         mbsas::Reply reply;
@@ -141,7 +241,7 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
 }
 
 MbsAsServer::MbsAsServer(const struct sockaddr_storage &address, const std::shared_ptr<RepairRegistry> &registry, const std::string &server_header,
-                         std::chrono::seconds housekeeping, const std::optional<TlsFiles> &tls)
+                         std::chrono::seconds housekeeping, const std::optional<TlsFiles> &tls, const MbsAsIngest::Settings &ingest)
     :m_daemon(nullptr), m_context(nullptr), m_registry(registry), m_tlsEnabled(tls.has_value()), m_housekeepingStop(false)
 {
     if (tls) {
@@ -153,10 +253,10 @@ MbsAsServer::MbsAsServer(const struct sockaddr_storage &address, const std::shar
         }
     }
     // The daemon's own copy of what the handler needs: a pointer that lives as long as the daemon does.
-    auto *context = new std::pair<std::shared_ptr<RepairRegistry>, std::string>(registry, server_header);
+    auto *context = new MbsAsContext{registry, server_header, ingest};
     /* MHD_USE_ERROR_LOG: without it a refusal to start returns NULL with no reason given. */
     m_daemon = startMhdDaemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG, handleRequest, context,
-                              reinterpret_cast<const struct sockaddr *>(&address), nullptr, nullptr, tls ? &m_tlsPem : nullptr);
+                              reinterpret_cast<const struct sockaddr *>(&address), requestCompleted, nullptr, tls ? &m_tlsPem : nullptr);
     if (!m_daemon) {
         ogs_error(tls ? "The MBS AS could not start with TLS: its address is in use, or the TLS library refused the certificate or the key"
                       : "The MBS AS could not listen on its configured address");
@@ -187,7 +287,7 @@ MbsAsServer::~MbsAsServer()
     m_housekeepingWake.notify_all();
     if (m_housekeeping.joinable()) m_housekeeping.join();
     if (m_daemon) MHD_stop_daemon(m_daemon);
-    delete static_cast<std::pair<std::shared_ptr<RepairRegistry>, std::string> *>(m_context);
+    delete static_cast<MbsAsContext *>(m_context);
 }
 
 uint16_t MbsAsServer::port() const

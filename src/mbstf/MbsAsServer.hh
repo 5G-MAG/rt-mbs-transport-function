@@ -29,6 +29,7 @@
 #include <thread>
 
 #include "common.hh"
+#include "MbsAsIngest.hh"
 #include "RepairRegistry.hh"
 #include "TlsDaemon.hh"
 
@@ -55,9 +56,12 @@ public:
      * \param housekeeping   how often objects whose retention has run out are dropped from the registry. This only frees memory: a
      *                       request is never answered with an expired object, whenever the purge last ran.
      * \param tls            serve HTTPS with this certificate; cleartext HTTP when not given.
+     * \param ingest         whether, and for which clients, the server takes the objects that an MBSTF publishes to it with PUT or POST (push-based
+     *                       ingest at MBS-12); a PUT or POST is answered 405 when it is not enabled.
      */
     MbsAsServer(const struct sockaddr_storage &address, const std::shared_ptr<RepairRegistry> &registry, const std::string &server_header,
-                std::chrono::seconds housekeeping = std::chrono::seconds(60), const std::optional<TlsFiles> &tls = std::nullopt);
+                std::chrono::seconds housekeeping = std::chrono::seconds(60), const std::optional<TlsFiles> &tls = std::nullopt,
+                const MbsAsIngest::Settings &ingest = MbsAsIngest::Settings());
     MbsAsServer(const MbsAsServer &) = delete;
     MbsAsServer &operator=(const MbsAsServer &) = delete;
     ~MbsAsServer();

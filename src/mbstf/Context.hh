@@ -83,6 +83,8 @@ public:
         std::optional<struct sockaddr_storage> address; /* mbstf.mbsAs, the first one configured: where the MBS AS listens */
         std::optional<MbsAsServer::TlsFiles> tls;       /* its tls: block, when it has one: the MBS AS then serves HTTPS only */
     } mbsAs;
+    /* mbstf.mbsAsIngest: whether the MBS AS takes the objects that an MBSTF publishes to it, and from which clients; off unless it is given */
+    MbsAsIngest::Settings mbsAsIngest;
     /* How long an object is kept for repair after it was stored, and the most octets kept for one Distribution Session. Both are set by
        mbstf.repairRetentionSeconds and mbstf.repairMaxOctetsPerSession. The defaults are the operator's to change: the retention has to outlast the
        back-off time of the clients (the MBSF announces it) plus the repair itself, and the octet limit is what a session may use. */
@@ -257,6 +259,7 @@ private:
     std::unique_ptr<MbsAsServer> m_mbsAsServer; /* destroyed before the Distribution Sessions, which only stops serving; the registry outlives it */
     void parseCacheControl(Open5GSYamlIter &iter);
     void parseRedirect(Open5GSYamlIter &iter);
+    void parseMbsAsIngest(Open5GSYamlIter &iter);
     void parseBroadcastRepair(Open5GSYamlIter &iter);
     void parseManifestHandlerGlobals(const std::string &pc_key, Open5GSYamlIter &iter);
     void parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter);

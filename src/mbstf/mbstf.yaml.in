@@ -301,6 +301,17 @@ mbstf:
     #mbsAs:
     #  - addr: 127.0.0.68
     #    port: 8889
+    # Push-based ingest at the MBS AS of this MBSTF (TS 26.502 clause 4.3.4, MBS-12): an MBS AS ingests the objects of a Distribution Session by push
+    # when the MBSTF publishes them to it, and mbsAsIngest lets this MBS AS (mbsAs above, which has to be configured) take them. An MBSTF publishes
+    # an object with PUT (or POST) at {base URL}/{Distribution Session id}/{path of the object}, with the media type of the object as Content-Type and
+    # the entity tag of the object as ETag when the publisher gives one (the MBSTF does not send one); the object is then served there. 201 answers a new object and 204 one that was replaced, 413 an object
+    # beyond repairMaxOctetsPerSession, 403 a client that allowFrom does not name. Not set: the MBS AS takes no publication (a PUT or POST is
+    # answered 405). allowFrom is required, as whoever can publish changes what the repair clients are given: the IP addresses, or prefixes
+    # such as 10.0.0.0/8 or 2001:db8::/32, of the clients that may publish; give the address of the MBSTF that publishes, not a wider range. The
+    # session that is to be ingested names this base URL as its objRepairIngestBaseUrl in the request to create it.
+    #mbsAsIngest:
+    #  allowFrom:
+    #    - 192.0.2.10
     # TLS (TS 26.517 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces"). Add a tls block to the entry to serve HTTPS, and only
     # HTTPS, on that port: "pem" is the file of the certificate (followed by any intermediates), "key" the file of its private key, and
     # "password" the password of the key if it is encrypted. A block whose files cannot be used (unreadable, a directory, empty, not PEM, a key that is not the
