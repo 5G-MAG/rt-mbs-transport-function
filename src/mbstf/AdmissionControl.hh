@@ -54,6 +54,17 @@ public:
     static void maxResources(const std::optional<std::size_t> &limit) { s_maxResources = limit; }
     static const std::optional<std::size_t> &maxResources() { return s_maxResources; }
 
+    /** The seconds of the Retry-After header field of the 503 answers (mbstf.retryAfter): the estimate of how long the NF is expected to be unavailable, which only the operator
+     * has; none is not to send the header field with them. The 429 answers carry it whether it is set or not, see retryAfterOfRate().
+     * Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.2. */
+    static void retryAfter(const std::optional<unsigned> &seconds) { s_retryAfter = seconds; }
+    static const std::optional<unsigned> &retryAfter() { return s_retryAfter; }
+
+    /** The seconds that a consumer is told to wait after a 429: mbstf.retryAfter when set, else the second of the window that the rate limits count in, after which a request is
+     * counted in a new window.
+     * Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.3. */
+    static unsigned retryAfterOfRate() { return s_retryAfter.value_or(1); }
+
     /** @return true when the NF can hold no more resources: the limit is set and the NF holds that many. The answer is 503 with NF_CONGESTION. */
     static bool resourceLimitReached(std::size_t resources_held)
     {
@@ -105,6 +116,7 @@ private:
     static inline std::optional<std::size_t> s_maxResources;
     static inline std::optional<clock::time_point> s_nfWindowStart;
     static inline unsigned s_nfWindowCount = 0;
+    static inline std::optional<unsigned> s_retryAfter;
 };
 
 MBSTF_NAMESPACE_STOP

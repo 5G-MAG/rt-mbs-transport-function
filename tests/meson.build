@@ -333,3 +333,8 @@ test('test_nf_overload_limits',
 test('test_in_band_metadata',
     executable('testInBandMetadata', 'test_3194f883acdc_fa8442653463_de8633785b8c_in_band_metadata.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The Retry-After header field of the 429 and 503 answers that turn a request away for an overload (TS 29.500 clauses 6.4.2.2 and 6.4.2.3), see the test's own file comment.
+test('test_retry_after',
+    executable('testRetryAfter', 'test_1279e15560da_retry_after.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

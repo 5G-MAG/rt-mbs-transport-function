@@ -51,7 +51,8 @@ static Open5GSSBIResponse new_response(const NfServer::AppMetadata &app,
                                        const std::optional<std::string> &allow_methods = std::nullopt);
 static bool send_problem(Open5GSSBIStream &stream, OpenAPI_problem_details_t *problem,
                          const std::optional<NfServer::InterfaceMetadata> &interface, const NfServer::AppMetadata &app,
-                         const std::optional<std::string> &allow_methods = std::nullopt);
+                         const std::optional<std::string> &allow_methods = std::nullopt,
+                         const std::optional<unsigned> &retry_after = std::nullopt);
 static Open5GSSBIResponse build_response(Open5GSSBIMessage &message, int status,
                                          const std::optional<NfServer::InterfaceMetadata> &interface,
                                          const NfServer::AppMetadata &app);
@@ -118,9 +119,10 @@ bool NfServer::sendError(Open5GSSBIStream &stream, int status, size_t number_of_
                          const std::optional<CJson> &problem_detail_json,
                          const std::optional<std::map<std::string,std::string> > &invalid_params,
                          const std::optional<std::string> &problem_type,
-                         const std::optional<std::string> &allow_methods)
+                         const std::optional<std::string> &allow_methods,
+                         const std::optional<unsigned> &retry_after)
 {
-    return __sendError(stream, status, std::nullopt, number_of_components, message, app, interface, title, detail, problem_detail_json, invalid_params, problem_type, allow_methods);
+    return __sendError(stream, status, std::nullopt, number_of_components, message, app, interface, title, detail, problem_detail_json, invalid_params, problem_type, allow_methods, retry_after);
 }
 
 bool NfServer::sendError(Open5GSSBIStream &stream, const fiveg_mag_reftools::ProblemCause &cause, size_t number_of_components,
@@ -130,9 +132,10 @@ bool NfServer::sendError(Open5GSSBIStream &stream, const fiveg_mag_reftools::Pro
                          const std::optional<CJson> &problem_detail_json,
                          const std::optional<std::map<std::string,std::string> > &invalid_params,
                          const std::optional<std::string> &problem_type,
-                         const std::optional<std::string> &allow_methods)
+                         const std::optional<std::string> &allow_methods,
+                         const std::optional<unsigned> &retry_after)
 {
-    return __sendError(stream, cause.statusCode(), cause, number_of_components, message, app, interface, title?title:cause.reason(), detail, problem_detail_json, invalid_params, problem_type, allow_methods);
+    return __sendError(stream, cause.statusCode(), cause, number_of_components, message, app, interface, title?title:cause.reason(), detail, problem_detail_json, invalid_params, problem_type, allow_methods, retry_after);
 }
 
 bool NfServer::__sendError(Open5GSSBIStream &stream, int status, const std::optional<fiveg_mag_reftools::ProblemCause> &cause, size_t number_of_components,
@@ -142,7 +145,8 @@ bool NfServer::__sendError(Open5GSSBIStream &stream, int status, const std::opti
                          const std::optional<CJson> &problem_detail_json,
                          const std::optional<std::map<std::string,std::string> > &invalid_params,
                          const std::optional<std::string> &problem_type,
-                         const std::optional<std::string> &allow_methods)
+                         const std::optional<std::string> &allow_methods,
+                         const std::optional<unsigned> &retry_after)
 {
     OpenAPI_problem_details_t *problem = OpenAPI_problem_details_create(nullptr, nullptr, false, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
     OpenAPI_problem_details_t *problem_details = NULL;
@@ -211,7 +215,7 @@ bool NfServer::__sendError(Open5GSSBIStream &stream, int status, const std::opti
     if (title) problem->title = ogs_strdup(title->c_str());
     if (detail) problem->detail = ogs_strdup(detail->c_str());
 
-    send_problem(stream, problem, interface, app, allow_methods);
+    send_problem(stream, problem, interface, app, allow_methods, retry_after);
     return true;
 }
 
@@ -414,7 +418,8 @@ static Open5GSSBIResponse new_response(const NfServer::AppMetadata &app,
 
 static bool send_problem(Open5GSSBIStream &stream, OpenAPI_problem_details_t *problem,
                          const std::optional<NfServer::InterfaceMetadata> &interface, const NfServer::AppMetadata &app,
-                         const std::optional<std::string> &allow_methods)
+                         const std::optional<std::string> &allow_methods,
+                         const std::optional<unsigned> &retry_after)
 {
     Open5GSSBIMessage message(new ogs_sbi_message_t({}), true);;
     char *content_type = ogs_strdup(OGS_SBI_CONTENT_PROBLEM_TYPE);
@@ -428,6 +433,10 @@ static bool send_problem(Open5GSSBIStream &stream, OpenAPI_problem_details_t *pr
 
        TS 29.500 V18.10.0 clause 5.2.7.2: “If the NF supports the HTTP method for several resources in the API, but not for the target resource of a given HTTP request, the NF shall reject the request with the HTTP status code "405 Method Not Allowed" and shall include in the response an Allow header field containing the supported method(s) for that resource.” */
     if (allow_methods) response.headerSet("Allow", allow_methods->c_str());
+
+    /* The consumer is told how long to wait before it asks again, when the rejection is for an overload.
+       Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.3. */
+    if (retry_after) response.headerSet("Retry-After", std::to_string(*retry_after).c_str());
 
     Open5GSSBIServer::sendResponse(stream, response);
     ogs_free(content_type);

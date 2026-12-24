@@ -294,7 +294,8 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                     static const char *err = "The number of requests of a second that the MBSTF takes is exceeded";
                     ogs_error("%s", err);
                     ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION_RISK, 0, message, app_meta,
-                                                           api, "Too Many Requests", err));
+                                                           api, "Too Many Requests", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                           AdmissionControl::retryAfterOfRate()));
                     return true;
                 }
 
@@ -304,7 +305,8 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                     static const char *err = "The number of requests of a second that the Nmbstf-distsession service takes is exceeded";
                     ogs_error("%s", err);
                     ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_SERVICE_CONGESTION_RISK, 0, message, app_meta,
-                                                           api, "Too Many Requests", err));
+                                                           api, "Too Many Requests", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                           AdmissionControl::retryAfterOfRate()));
                     return true;
                 }
 
@@ -1392,7 +1394,8 @@ void DistributionSession::_apiSessionCreate(Open5GSSBIStream &stream, Open5GSSBI
         static const char *err = "The MBSTF holds as many resources as it is set to hold";
         ogs_error("%s", err);
         ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION, 1, message, app_meta, api,
-                                                "Service Unavailable", err));
+                                                "Service Unavailable", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                AdmissionControl::retryAfter()));
         return;
     }
     /* The MBSTF that holds as many Distribution Sessions as it is set to hold takes no more.
@@ -1401,7 +1404,8 @@ void DistributionSession::_apiSessionCreate(Open5GSSBIStream &stream, Open5GSSBI
         static const char *err = "The MBSTF holds as many Distribution Sessions as it is set to hold";
         ogs_error("%s", err);
         ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_SERVICE_CONGESTION, 1, message, app_meta, api,
-                                                "Service Unavailable", err));
+                                                "Service Unavailable", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                AdmissionControl::retryAfter()));
         return;
     }
     /* A body in a coding this NF cannot decode is refused before it is read, so the
@@ -1672,7 +1676,8 @@ void DistributionSession::_apiSubscriptionCreate(Open5GSSBIStream &stream, Open5
         static const char *err = "The MBSTF holds as many resources as it is set to hold";
         ogs_error("%s", err);
         ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION, 1, message, app_meta, api,
-                                                "Service Unavailable", err));
+                                                "Service Unavailable", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                AdmissionControl::retryAfter()));
         return;
     }
     /* A body in a coding this NF cannot decode is refused before it is read, so the
