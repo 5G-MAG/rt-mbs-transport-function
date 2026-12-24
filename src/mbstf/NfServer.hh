@@ -136,12 +136,12 @@ public:
      * \param stream           The stream the request arrived on.
      * \param status           307 or 308.
      * \param location         The URI of the resource at the target.
-     * \param target_nf_id     The value of the 3gpp-Sbi-Target-Nf-Id header, if any.
+     * \param target_nf_id     The value of the 3gpp-Sbi-Target-Nf-Id header.
      * \param interface        The API that is answering.
      * \param app              The description of this application.
      */
     static bool sendRedirect(Open5GSSBIStream &stream, int status, const std::string &location,
-                             const std::optional<std::string> &target_nf_id,
+                             const std::string &target_nf_id,
                              const std::optional<InterfaceMetadata> &interface, const AppMetadata &app);
 
     static std::shared_ptr<Open5GSSBIResponse> populateResponse(std::shared_ptr<Open5GSSBIResponse> &response, const std::string &content, int status);

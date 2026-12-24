@@ -362,8 +362,8 @@ mbstf:
     #maxDistributionSessions: 200
     #maxRequestRate: 100
     # Requests that the MBSTF answers with a redirection to another MBSTF service instance (307 Temporary Redirect, or 308 Permanent Redirect with
-    # permanent: true), with the same request URI at the target as the Location, the 3gpp-Sbi-Target-Nf-Id header when nfInstanceId is given
-    # (nfServiceInstanceId follows it in the header), and a RedirectResponse as the content (TS 29.581 clauses 5.2.2 and 6.1.10). The specification
+    # permanent: true), with the same request URI at the target as the Location, the 3gpp-Sbi-Target-Nf-Id header that names nfInstanceId, which every target has
+    # (nfServiceInstanceId, when given, follows it in the header), and a RedirectResponse as the content (TS 29.581 clauses 5.2.2 and 6.1.10). The specification
     # gives no condition on which an MBSTF redirects, so nothing is redirected unless it is named here. create: new Distribution Sessions (the POST
     # on the collection) are sent to the target, for instance to drain this MBSTF. sessions: every request on the named Distribution Session and on
     # its subscriptions is sent to the target, whether or not this MBSTF holds the session. apiRoot is the scheme, authority and deployment path of

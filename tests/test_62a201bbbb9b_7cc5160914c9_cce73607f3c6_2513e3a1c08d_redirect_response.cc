@@ -30,6 +30,9 @@
  *
  * TS 29.500 V19.7.1 clause 5.2.3.2.13: “Sbi-Target-Nf-Id-Header = "3gpp-Sbi-Target-Nf-Id:" OWS "nfinst=" nfinst [ ";" OWS "nfservinst=" nfservinst ] OWS”
  *
+ * The table has the header optional and clause 6.1.10 says shall, so every redirect carries it: the NF instance ID of the target is not optional in
+ * mbstf.redirect, and a target without one stops the daemon at start.
+ *
  * The specification gives no condition on which an MBSTF redirects (clause 6.1.10 says a request "may be redirected"), so when it redirects is the
  * operator's: the MBSTF redirects only what mbstf.redirect names. mbstf.redirect.create is the apiRoot (and the NF instance) that new Distribution
  * Sessions are sent to (a POST on the collection), and mbstf.redirect.sessions lists Distribution Sessions that are served elsewhere, for which every
@@ -290,6 +293,7 @@ static void a_creation_is_redirected_with_308_when_the_target_is_permanent(const
         "  redirect:\n"
         "    create:\n"
         "      apiRoot: " + TARGET_API_ROOT + "/\n"
+        "      nfInstanceId: " + TARGET_NF_ID + "\n"
         "      permanent: true\n"), "create308");
     const std::string url = base(api_port);
     waitForDaemon(url);
@@ -298,7 +302,8 @@ static void a_creation_is_redirected_with_308_when_the_target_is_permanent(const
     check(reply.answered && reply.status == 308, "with permanent: true the answer is 308 (got " + std::to_string(reply.status) + ")");
     check(header(reply, "location") == TARGET_API_ROOT + "/nmbstf-distsession/v1/dist-sessions",
           "the Location has one slash between the apiRoot and the path (got \"" + header(reply, "location") + "\")");
-    check(reply.headers.count("3gpp-sbi-target-nf-id") == 0, "no 3gpp-Sbi-Target-Nf-Id is sent when no instance is named (the header is optional)");
+    check(header(reply, "3gpp-sbi-target-nf-id") == "nfinst=" + TARGET_NF_ID,
+          "the target is in 3gpp-Sbi-Target-Nf-Id of the 308 as well, with no service instance when none is named (got \"" + header(reply, "3gpp-sbi-target-nf-id") + "\")");
     check(bodyIsEmptyObject(reply), "and the RedirectResponse is in the content");
 }
 
@@ -367,6 +372,8 @@ static void a_setting_that_cannot_be_used_stops_the_daemon_at_start(const std::s
     struct Bad { const char *name; std::string text; };
     const std::vector<Bad> bad = {
         {"no-api-root", "  redirect:\n    create:\n      nfInstanceId: " + TARGET_NF_ID + "\n"},
+        {"no-nf-instance-id", "  redirect:\n    create:\n      apiRoot: " + TARGET_API_ROOT + "\n"},
+        {"session-no-nf-instance-id", "  redirect:\n    sessions:\n      - distSessionId: " + MOVED + "\n        apiRoot: " + TARGET_API_ROOT + "\n"},
         {"api-root-not-a-url", "  redirect:\n    create:\n      apiRoot: mbstf-two.example\n"},
         {"api-root-with-path-query", "  redirect:\n    create:\n      apiRoot: https://mbstf-two.example/path?x=1\n"},
         {"permanent-not-a-bool", "  redirect:\n    create:\n      apiRoot: " + TARGET_API_ROOT + "\n      permanent: sometimes\n"},

@@ -38,8 +38,8 @@ public:
     struct Target {
         /** The apiRoot of the MBSTF service instance that the request is redirected to (no trailing slash). */
         std::string apiRoot;
-        /** The NF instance ID of the target, for the 3gpp-Sbi-Target-Nf-Id header. */
-        std::optional<std::string> nfInstanceId;
+        /** The NF instance ID of the target, for the 3gpp-Sbi-Target-Nf-Id header that every redirect carries. */
+        std::string nfInstanceId;
         /** The NF service instance ID of the target, which the header gives after the NF instance ID. */
         std::optional<std::string> nfServiceInstanceId;
         /** 308 Permanent Redirect rather than 307 Temporary Redirect. */
@@ -50,13 +50,12 @@ public:
         /** The URI at the target of the resource that the request names: the apiRoot of the target and the path of the request. */
         std::string location(const std::string &request_path) const { return apiRoot + request_path; }
 
-        /** The value of the 3gpp-Sbi-Target-Nf-Id header, none when the target has no NF instance ID.
-         * Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.3.2.13.
+        /** The value of the 3gpp-Sbi-Target-Nf-Id header, which every redirect carries.
+         * Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.10, and TS 29.500 V19.7.1, clause 5.2.3.2.13.
          */
-        std::optional<std::string> targetNfIdHeader() const
+        std::string targetNfIdHeader() const
         {
-            if (!nfInstanceId) return std::nullopt;
-            std::string value = "nfinst=" + *nfInstanceId;
+            std::string value = "nfinst=" + nfInstanceId;
             if (nfServiceInstanceId) value += "; nfservinst=" + *nfServiceInstanceId;
             return value;
         }

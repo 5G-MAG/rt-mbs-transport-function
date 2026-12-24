@@ -557,6 +557,7 @@ static RedirectControl::Target parseRedirectTarget(const std::string &where, Ope
 {
     RedirectControl::Target target;
     bool has_api_root = false;
+    bool has_nf_instance_id = false;
     std::optional<std::string> id;
     while (iter.next()) {
         const std::string key(iter.key());
@@ -573,6 +574,7 @@ static RedirectControl::Target parseRedirectTarget(const std::string &where, Ope
             static const std::regex uuid("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
             if (!std::regex_match(value, uuid)) throw std::out_of_range(std::format("Bad configuration value at {}.nfInstanceId: \"{}\" is not a UUID", where, value));
             target.nfInstanceId = value;
+            has_nf_instance_id = true;
         } else if (key == "nfServiceInstanceId") {
             if (value.empty() || value.find_first_of(" \t;,\"") != std::string::npos) {
                 throw std::out_of_range(std::format("Bad configuration value at {}.nfServiceInstanceId: \"{}\" is not a token", where, value));
@@ -589,9 +591,9 @@ static RedirectControl::Target parseRedirectTarget(const std::string &where, Ope
         }
     }
     if (!has_api_root) throw std::out_of_range(std::format("Missing configuration value at {}.apiRoot", where));
-    if (target.nfServiceInstanceId && !target.nfInstanceId) {
-        throw std::out_of_range(std::format("Bad configuration at {}: nfServiceInstanceId needs nfInstanceId, as the header names the NF instance first", where));
-    }
+    /* Every redirect has to indicate the new MBSTF in the header, so a target that does not name its NF instance is refused.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.10. */
+    if (!has_nf_instance_id) throw std::out_of_range(std::format("Missing configuration value at {}.nfInstanceId", where));
     if (dist_session_id) {
         if (!id) throw std::out_of_range(std::format("Missing configuration value at {}.distSessionId", where));
         *dist_session_id = id;
