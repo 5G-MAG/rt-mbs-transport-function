@@ -318,3 +318,8 @@ test('test_unavailable_nf_and_services',
 test('test_unavailable_at_nmbstf_distsession',
     executable('testUnavailableAtNmbstfDistsession', 'test_1279e15560da_unavailable_at_nmbstf_distsession.cc', install:false, dependencies : [dependency('libcurl')])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The limits of the NF as a whole, 429 NF_CONGESTION_RISK and 503 NF_CONGESTION (mbstf.maxNfRequestRate, mbstf.maxResources), see the test's own file comment.
+test('test_nf_overload_limits',
+    executable('testNfOverloadLimits', 'test_1279e15560da_nf_overload_limits.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

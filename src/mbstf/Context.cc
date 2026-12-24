@@ -305,7 +305,7 @@ bool Context::parseConfig()
                     } else {
                         throw std::out_of_range("Bad configuration node at mbstf.maxConcurrentPullIngesters");
                     }
-                } else if (mbstf_key == "maxDistributionSessions" || mbstf_key == "maxRequestRate") {
+                } else if (mbstf_key == "maxDistributionSessions" || mbstf_key == "maxRequestRate" || mbstf_key == "maxResources" || mbstf_key == "maxNfRequestRate") {
                     /* the limits with which requests are turned away when the MBSTF would be overloaded; see AdmissionControl.hh */
                     Open5GSYamlIter limit_iter(mbstf_iter);
                     if (limit_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf." + mbstf_key);
@@ -320,6 +320,10 @@ bool Context::parseConfig()
                     if (idx != num_val.size() || value < 1) throw std::out_of_range("Bad configuration value at mbstf." + mbstf_key);
                     if (mbstf_key == "maxDistributionSessions") {
                         AdmissionControl::maxDistributionSessions(static_cast<size_t>(value));
+                    } else if (mbstf_key == "maxResources") {
+                        AdmissionControl::maxResources(static_cast<size_t>(value));
+                    } else if (mbstf_key == "maxNfRequestRate") {
+                        AdmissionControl::maxNfRequestRate(static_cast<unsigned>(value));
                     } else {
                         AdmissionControl::maxRequestRate(static_cast<unsigned>(value));
                     }

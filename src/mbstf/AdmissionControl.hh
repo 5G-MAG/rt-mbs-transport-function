@@ -25,10 +25,12 @@
 
 MBSTF_NAMESPACE_START
 
-/** Two limits, neither of which is set unless the configuration sets it (mbstf.maxDistributionSessions and mbstf.maxRequestRate), that let the
+/** Limits, none of which is set unless the configuration sets it (mbstf.maxDistributionSessions and mbstf.maxRequestRate for the service, mbstf.maxResources and
+ * mbstf.maxNfRequestRate for the NF as a whole, the same two levels as mbsf.overloadControl has), that let the
  * MBSTF refuse a request when it would be overloaded: a request for a Distribution Session when the MBSTF holds as many as the limit is answered
  * with 503 and the cause NF_SERVICE_CONGESTION, and a request over the number of requests of a second that the limit gives is answered with 429 and
- * the cause NF_SERVICE_CONGESTION_RISK. The specification leaves the choice of when an NF is overloaded to the NF, so the limits are the operator's.
+ * the cause NF_SERVICE_CONGESTION_RISK. The limits of the NF as a whole answer with the causes NF_CONGESTION (503, too many resources held) and NF_CONGESTION_RISK
+ * (429, too many requests of a second), and are checked first. The specification leaves the choice of when an NF is overloaded to the NF, so the limits are the operator's.
  * Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1.
  */
 class AdmissionControl {
@@ -42,6 +44,34 @@ public:
     /** The number of requests of the API that are taken in a second at most; none is no limit. */
     static void maxRequestRate(const std::optional<unsigned> &limit) { s_maxRate = limit; s_windowCount = 0; s_windowStart.reset(); }
     static const std::optional<unsigned> &maxRequestRate() { return s_maxRate; }
+
+    /** The number of requests to the NF that are taken in a second at most (mbstf.maxNfRequestRate); none is no limit. The MBSTF has one service, so these are the
+     * requests of that service as well, but the cause of the answer is that of the NF: 429 with NF_CONGESTION_RISK. */
+    static void maxNfRequestRate(const std::optional<unsigned> &limit) { s_maxNfRate = limit; s_nfWindowCount = 0; s_nfWindowStart.reset(); }
+    static const std::optional<unsigned> &maxNfRequestRate() { return s_maxNfRate; }
+
+    /** The number of resources (Distribution Sessions and Status Subscriptions together) that the NF holds at most (mbstf.maxResources); none is no limit. */
+    static void maxResources(const std::optional<std::size_t> &limit) { s_maxResources = limit; }
+    static const std::optional<std::size_t> &maxResources() { return s_maxResources; }
+
+    /** @return true when the NF can hold no more resources: the limit is set and the NF holds that many. The answer is 503 with NF_CONGESTION. */
+    static bool resourceLimitReached(std::size_t resources_held)
+    {
+        return s_maxResources && resources_held >= *s_maxResources;
+    }
+
+    /** Counts a request to the NF that arrives at @p now, in windows of a second as requestRateExceeded() does.
+     * @return true when the request is over the limit of the window. */
+    static bool nfRequestRateExceeded(const clock::time_point &now)
+    {
+        if (!s_maxNfRate) return false;
+        if (!s_nfWindowStart || now - *s_nfWindowStart >= std::chrono::seconds(1) || now < *s_nfWindowStart) {
+            s_nfWindowStart = now;
+            s_nfWindowCount = 0;
+        }
+        s_nfWindowCount++;
+        return s_nfWindowCount > *s_maxNfRate;
+    }
 
     /** @return true when a Distribution Session can no longer be taken: the limit is set and the MBSTF holds that many. */
     static bool sessionLimitReached(std::size_t sessions_held)
@@ -71,6 +101,10 @@ private:
     static inline std::optional<unsigned> s_maxRate;
     static inline std::optional<clock::time_point> s_windowStart;
     static inline unsigned s_windowCount = 0;
+    static inline std::optional<unsigned> s_maxNfRate;
+    static inline std::optional<std::size_t> s_maxResources;
+    static inline std::optional<clock::time_point> s_nfWindowStart;
+    static inline unsigned s_nfWindowCount = 0;
 };
 
 MBSTF_NAMESPACE_STOP

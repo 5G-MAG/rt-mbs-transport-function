@@ -130,6 +130,8 @@ public:
     bool setObjectAcquisitionIdPush(std::optional<std::string> &id);
     const std::optional<std::string> &objectDistributionBaseUrl() const;
 
+    /** The number of Status Subscriptions that this Distribution Session holds. */
+    size_t subscriptionCount() const { return m_eventSubscriptions.size(); }
     const std::string &addSubscription(const std::shared_ptr<reftools::mbstf::DistSessionSubscription> &dist_session_susbc);
     const std::string &addSubscription(fiveg_mag_reftools::CJson &json, bool as_request=true);
     const DistributionSessionSubscription &getSubscription(const std::string &subscription_id) const;

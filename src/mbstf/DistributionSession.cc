@@ -123,6 +123,14 @@ static void _refuseDistributionBaseUrlWithoutIngestBaseUrl(const std::shared_ptr
 static void _refuseUnusableRepairBaseUrls(const std::shared_ptr<DistSession> &dist_session);
 static void _assignRepairExposureBaseUrl(const std::shared_ptr<DistSession> &dist_session);
 static std::shared_ptr<void> _reserveSharedIngest(const std::shared_ptr<DistSession> &dist_session);
+/* The resources that the NF holds: its Distribution Sessions and the Status Subscriptions of them (mbstf.maxResources counts these). */
+static size_t resourcesHeld()
+{
+    size_t held = 0;
+    for (const auto &entry : App::self().context()->distributionSessions) held += 1 + entry.second->subscriptionCount();
+    return held;
+}
+
 static bool request_too_large(Open5GSSBIRequest &request, Open5GSSBIStream &stream, int path_segments,
                               Open5GSSBIMessage &message, const NfServer::AppMetadata &app_meta,
                               const std::optional<NfServer::InterfaceMetadata> &api);
@@ -275,6 +283,16 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                     ogs_error("Unsupported API version [%s]", api_version.c_str());
                     ogs_assert(true == NfServer::sendError(stream, ProblemCause::INVALID_API, 0, message, app_meta,
                                                            api, "Unsupported API version"));
+                    return true;
+                }
+
+                /* A request over the rate that the NF is set to take is turned away before any of it is read, with the cause of the NF.
+                   Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+                if (AdmissionControl::nfRequestRateExceeded(AdmissionControl::clock::now())) {
+                    static const char *err = "The number of requests of a second that the MBSTF takes is exceeded";
+                    ogs_error("%s", err);
+                    ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION_RISK, 0, message, app_meta,
+                                                           api, "Too Many Requests", err));
                     return true;
                 }
 
@@ -1356,6 +1374,15 @@ void DistributionSession::_apiSessionCreate(Open5GSSBIStream &stream, Open5GSSBI
                            const NfServer::AppMetadata &app_meta)
 {
     /* static method */
+    /* The MBSTF that holds as many resources as it is set to hold takes no more, whatever the kind.
+       Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+    if (AdmissionControl::resourceLimitReached(resourcesHeld())) {
+        static const char *err = "The MBSTF holds as many resources as it is set to hold";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION, 1, message, app_meta, api,
+                                                "Service Unavailable", err));
+        return;
+    }
     /* The MBSTF that holds as many Distribution Sessions as it is set to hold takes no more.
        Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
     if (AdmissionControl::sessionLimitReached(App::self().context()->distributionSessions.size())) {
@@ -1627,6 +1654,15 @@ void DistributionSession::_apiSubscriptionCreate(Open5GSSBIStream &stream, Open5
                                 const std::optional<NfServer::InterfaceMetadata> &api,
                                 const NfServer::AppMetadata &app_meta)
 {
+    /* The MBSTF that holds as many resources as it is set to hold takes no more, whatever the kind.
+       Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+    if (AdmissionControl::resourceLimitReached(resourcesHeld())) {
+        static const char *err = "The MBSTF holds as many resources as it is set to hold";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION, 1, message, app_meta, api,
+                                                "Service Unavailable", err));
+        return;
+    }
     /* A body in a coding this NF cannot decode is refused before it is read, so the
        encoded octets never reach the JSON parser and get blamed on the document. */
     if (NfServer::refuseUnsupportedContentCoding(request, stream, 1, message, app_meta, api)) return;
