@@ -60,6 +60,7 @@ struct MbsAsContext {
     std::string serverHeader;
     MbsAsIngest::Settings ingest;
     MbsAsPull::Settings pull;
+    MbsAsSessions sessions;
     std::mutex fetchMutex;  //!< one fetch at a time, so that the requests for an object that is being fetched wait for it and then find it
 };
 
@@ -139,6 +140,10 @@ MHD_Result publication(MbsAsContext &context, struct MHD_Connection *connection,
         if (!peer || !context.ingest.allows(peer->client_addr)) {
             upload->status = 403;
         } else if (!MbsAsServer::splitUrl(url, session_id, path) || path.back() == '/') {
+            upload->status = 404;
+        } else if (!context.sessions.takesPublicationFor(session_id)) {
+            // A standalone MBS AS takes publications for the sessions that it is told of.
+            // Basis: 3GPP TS 26.502 V19.6.0, clause 4.3.4.
             upload->status = 404;
         } else if (requestHeader(connection, "Content-Range")) {
             upload->status = 400;
@@ -292,6 +297,7 @@ std::shared_ptr<const RepairObjectStore::Object> findObject(MbsAsContext &contex
     failure = 404;
     auto object = context.registry->get(session_id, path, RepairObjectStore::clock_type::now());
     if (object || !context.pull.enabled()) return object;
+    if (!context.sessions.fetchesFor(session_id)) return nullptr; // not a session that this MBS AS is told of
     const auto source = context.pull.urlFor(session_id, path);
     if (!source) return nullptr;
 
@@ -372,7 +378,7 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
 
 MbsAsServer::MbsAsServer(const struct sockaddr_storage &address, const std::shared_ptr<RepairRegistry> &registry, const std::string &server_header,
                          std::chrono::seconds housekeeping, const std::optional<TlsFiles> &tls, const MbsAsIngest::Settings &ingest,
-                         const MbsAsPull::Settings &pull)
+                         const MbsAsPull::Settings &pull, const MbsAsSessions &sessions)
     :m_daemon(nullptr), m_context(nullptr), m_registry(registry), m_tlsEnabled(tls.has_value()), m_housekeepingStop(false)
 {
     if (tls) {
@@ -384,7 +390,7 @@ MbsAsServer::MbsAsServer(const struct sockaddr_storage &address, const std::shar
         }
     }
     // The daemon's own copy of what the handler needs: a pointer that lives as long as the daemon does.
-    auto *context = new MbsAsContext{registry, server_header, ingest, pull};
+    auto *context = new MbsAsContext{registry, server_header, ingest, pull, sessions};
     /* MHD_USE_ERROR_LOG: without it a refusal to start returns NULL with no reason given. */
     /* A fetch from the MBSTF takes as long as the MBSTF does, so a server that pulls gives each connection a thread, and closes one that has
        been idle for a minute. */

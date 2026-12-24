@@ -192,6 +192,8 @@ libmbstf_dist_sources = files('''
     PacketForwardOnlyController.hh
     PacketPacketisation.cc
     PacketPacketisation.hh
+    MbsAsConfig.cc
+    MbsAsConfig.hh
     MbsAsServer.cc
     MbsAsServer.hh
     PacketProcessing.cc
@@ -305,6 +307,19 @@ mbstfd_exe = executable('open5gs-mbstfd',
     cpp_args : '-DDEFAULT_CONFIG_FILENAME="@0@/mbstf.yaml"'.format(open5gs_sysconfdir),
     include_directories : [srcinc ],
     dependencies : [libmbstf_whole_dep],
+    install_rpath : libdir,
+    install : true)
+
+# The MBS AS as an entity of its own (TS 26.502 clause 4.3.4): the MBS AS server of the MBSTF without the MBSTF.
+mbsasd_sources = files('MbsAsDaemon.cc', 'AppSelfStandalone.cc') + open5gs_project.get_variable('app_main_c')
+mbstf_app_self_standalone = files('AppSelfStandalone.cc')
+
+mbsasd_exe = executable('open5gs-mbsasd',
+    sources : mbsasd_sources,
+    c_args : '-DDEFAULT_CONFIG_FILENAME="@0@/mbsasd.yaml"'.format(open5gs_sysconfdir),
+    cpp_args : '-DDEFAULT_CONFIG_FILENAME="@0@/mbsasd.yaml"'.format(open5gs_sysconfdir),
+    include_directories : [srcinc ],
+    dependencies : [libmbstf_dep],
     install_rpath : libdir,
     install : true)
 

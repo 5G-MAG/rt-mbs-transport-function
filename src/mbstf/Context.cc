@@ -56,6 +56,7 @@
 #include <sstream>
 
 #include "Context.hh"
+#include "MbsAsConfig.hh"
 #include "Curl.hh"
 #include "ServerIdentification.hh"
 
@@ -401,96 +402,12 @@ static RepairRedirect::Target repairTarget(const std::string &where, const std::
 
 void Context::parseMbsAsIngest(Open5GSYamlIter &iter)
 {
-    MbsAsIngest::Settings settings;
-    auto add = [&settings](const std::string &text) {
-        const auto prefix = MbsAsIngest::Prefix::parse(text);
-        if (!prefix) throw std::out_of_range("Bad configuration value at mbstf.mbsAsIngest.allowFrom: \"" + text + "\" is not an IP address or an address with a prefix length");
-        settings.allowFrom.push_back(*prefix);
-    };
-    while (iter.next()) {
-        const std::string key(iter.key());
-        Open5GSYamlIter child(iter);
-        if (key == "allowFrom") {
-            if (child.type() == YAML_SCALAR_NODE) {
-                add(child.value());
-            } else if (child.type() == YAML_SEQUENCE_NODE) {
-                while (child.next()) {
-                    Open5GSYamlIter entry(child);
-                    if (entry.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsIngest.allowFrom");
-                    add(entry.value());
-                }
-            } else {
-                throw std::out_of_range("Bad configuration node at mbstf.mbsAsIngest.allowFrom");
-            }
-        } else {
-            ogs_warn("Unknown key `mbstf.mbsAsIngest.%s` in configuration", key.c_str());
-        }
-    }
-    /* Whoever can publish can change what the repair clients are given, so the endpoint is not opened to every address by leaving the list out. */
-    if (settings.allowFrom.empty()) throw std::out_of_range("mbstf.mbsAsIngest needs allowFrom: the addresses, or address prefixes, of the clients that may publish");
-    settings.enabled = true;
-    mbsAsIngest = settings;
-}
-
-/* An endpoint of the MBSTF that the MBS AS fetches from: an http or https URL with a host and no query or fragment, taken without a trailing slash. */
-static std::string pullEndpoint(const std::string &where, const std::string &url)
-{
-    const std::string problem = RepairForwarder::baseUrlProblem(url);
-    if (!problem.empty()) throw std::out_of_range("Bad configuration value at " + where + ": " + problem);
-    std::string endpoint(url);
-    while (!endpoint.empty() && endpoint.back() == '/') endpoint.pop_back();
-    return endpoint;
+    mbsAsIngest = MBSTF_NAMESPACE::parseMbsAsIngest(iter, "mbstf.mbsAsIngest");
 }
 
 void Context::parseMbsAsPull(Open5GSYamlIter &iter)
 {
-    MbsAsPull::Settings settings;
-    while (iter.next()) {
-        const std::string key(iter.key());
-        Open5GSYamlIter child(iter);
-        if (key == "origin") {
-            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.origin");
-            settings.origin = pullEndpoint("mbstf.mbsAsPull.origin", child.value());
-        } else if (key == "timeoutSeconds") {
-            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.timeoutSeconds");
-            const std::string text(child.value());
-            size_t idx = 0;
-            long value = 0;
-            try {
-                value = std::stol(text, &idx);
-            } catch (const std::logic_error &) {
-                throw std::out_of_range("Bad configuration value at mbstf.mbsAsPull.timeoutSeconds");
-            }
-            if (idx != text.size() || value < 1 || value > 3600) throw std::out_of_range("Bad configuration value at mbstf.mbsAsPull.timeoutSeconds (1 to 3600)");
-            settings.timeout = std::chrono::seconds(value);
-        } else if (key == "sessions") {
-            if (child.type() != YAML_SEQUENCE_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.sessions");
-            while (child.next()) {
-                Open5GSYamlIter entry(child);
-                if (entry.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.sessions");
-                std::string id, base_url;
-                while (entry.next()) {
-                    const std::string field(entry.key());
-                    Open5GSYamlIter value(entry);
-                    if (value.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.sessions." + field);
-                    if (field == "distSessionId") {
-                        id = value.value();
-                    } else if (field == "baseUrl") {
-                        base_url = value.value();
-                    } else {
-                        ogs_warn("Unknown key `mbstf.mbsAsPull.sessions.%s` in configuration", field.c_str());
-                    }
-                }
-                if (id.empty()) throw std::out_of_range("mbstf.mbsAsPull.sessions has an entry with no distSessionId");
-                if (base_url.empty()) throw std::out_of_range("mbstf.mbsAsPull.sessions has an entry with no baseUrl");
-                settings.sessions[id] = pullEndpoint("mbstf.mbsAsPull.sessions.baseUrl", base_url);
-            }
-        } else {
-            ogs_warn("Unknown key `mbstf.mbsAsPull.%s` in configuration", key.c_str());
-        }
-    }
-    if (!settings.enabled()) throw std::out_of_range("mbstf.mbsAsPull needs an origin, or sessions that have a baseUrl");
-    mbsAsPull = settings;
+    mbsAsPull = MBSTF_NAMESPACE::parseMbsAsPull(iter, "mbstf.mbsAsPull");
 }
 
 void Context::parsePacketFec(Open5GSYamlIter &iter)

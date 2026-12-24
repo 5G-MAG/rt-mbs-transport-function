@@ -31,6 +31,7 @@
 #include "common.hh"
 #include "MbsAsIngest.hh"
 #include "MbsAsPull.hh"
+#include "MbsAsSessions.hh"
 #include "RepairRegistry.hh"
 #include "TlsDaemon.hh"
 
@@ -62,10 +63,12 @@ public:
      * \param pull           where an object that the server does not hold is fetched from (pull-based ingest at MBS-12), when it is set to; the
      *                       server is then a reverse proxy that keeps what it fetched, and serves each connection on a thread of its own, so that a
      *                       fetch that takes time does not hold up the others.
+     * \param sessions       the Distribution Sessions that the server takes publications and fetches for; every session when not given.
      */
     MbsAsServer(const struct sockaddr_storage &address, const std::shared_ptr<RepairRegistry> &registry, const std::string &server_header,
                 std::chrono::seconds housekeeping = std::chrono::seconds(60), const std::optional<TlsFiles> &tls = std::nullopt,
-                const MbsAsIngest::Settings &ingest = MbsAsIngest::Settings(), const MbsAsPull::Settings &pull = MbsAsPull::Settings());
+                const MbsAsIngest::Settings &ingest = MbsAsIngest::Settings(), const MbsAsPull::Settings &pull = MbsAsPull::Settings(),
+                const MbsAsSessions &sessions = MbsAsSessions());
     MbsAsServer(const MbsAsServer &) = delete;
     MbsAsServer &operator=(const MbsAsServer &) = delete;
     ~MbsAsServer();

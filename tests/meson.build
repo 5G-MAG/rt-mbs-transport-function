@@ -100,7 +100,7 @@ test('test_mbs_as_response',
 
 curl_dep_for_tests = dependency('libcurl', required: true)
 test('test_mbs_as_server',
-    executable('testMbsAsServer', 'test_MbsAsServer.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+    executable('testMbsAsServer', ['test_MbsAsServer.cc', mbstf_app_self_standalone], install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
 
 test('test_tls_daemon',
@@ -212,7 +212,7 @@ test('test_notification_receiver_unknown_subscription',
 
 # The co-located MBS AS hosts a time service: GET /time answers the current UTC date and time as an xs:dateTime, see the test's own file comment.
 test('test_mbs_as_time_service',
-    executable('testMbsAsTimeService', 'test_4366faedc989_32446092d092_mbs_as_time_service.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+    executable('testMbsAsTimeService', ['test_4366faedc989_32446092d092_mbs_as_time_service.cc', mbstf_app_self_standalone], install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
 
 # Segment streaming operating mode: the objects of a DASH MPD are dated with the configured distribution offset and clean-up time, see the test's own file comment.
@@ -282,6 +282,11 @@ test('test_mbs_as_ingest_endpoint',
 test('test_mbs_as_pull',
     executable('testMbsAsPull', 'test_eed84d37f556_mbs_as_pull.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads')])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The MBS AS as an entity of its own (TS 26.502 clauses 4.3.1 and 4.3.4): open5gs-mbsasd takes publications, fetches objects and serves byte ranges without the MBSTF, see the test's own file comment.
+test('test_mbsasd_standalone',
+    executable('testMbsAsdStandalone', 'test_ac7a8e5b6943_standalone_mbs_as.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads')])
+    ,args : [mbsasd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
 
 # Object repair: the MBS AS redirects repair requests to the Session Description of a broadcast/multicast repair session when the operator's thresholds are met (TS 26.346 clauses 9.3.7.1 and 9.3.7.3), see the test's own file comment.
 test('test_repair_broadcast_redirect',
