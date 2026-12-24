@@ -234,3 +234,11 @@ test('test_subscription_expiry_time_offset',
 test('test_subscription_json_patch',
     executable('testSubscriptionJsonPatch', 'test_36bca0a20456_subscription_json_patch.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# Object Distribution Method, pull: the session is reported ESTABLISHED only once its first object has been ingested, when the operator asks for it (TS 26.502 clause 5.3, step 13 and NOTE 2), see the test's own file comment.
+test('test_established_after_initial_object',
+    executable('testEstablishedAfterInitialObject', 'test_33cb49a5a6b8_established_after_initial_object.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_initial_object_daemon',
+    executable('testInitialObjectDaemon', 'test_33cb49a5a6b8_initial_object_daemon.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

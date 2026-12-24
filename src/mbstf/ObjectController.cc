@@ -184,6 +184,12 @@ void ObjectController::processEvent(Event &event, SubscriptionService &event_ser
         ogs_debug("Object ingest failed for %s: reason = %i", ingest_failed_event.url().c_str(), ingest_failed_event.failureType());
         m_consecutiveIngestFailures++;
         sendEventSynchronous(event); /* repeat ingest failure event to subscribers of this ObjectController */
+        if (m_initialObjectPending.exchange(false)) {
+            /* The failure was reported as DATA_INGEST_FAILURE by the line above, and the session stays INACTIVE instead of becoming ESTABLISHED.
+               Basis: 3GPP TS 26.502 V19.6.0, clause 5.3. */
+            ogs_warn("The initial object %s could not be ingested: the session does not become ESTABLISHED", ingest_failed_event.url().c_str());
+            distributionSession().requestInactive();
+        }
         auto max_failures = App::self().context()->consecutiveIngestFailuresBeforeDeactivate;
         if (max_failures != 0 && m_consecutiveIngestFailures >= max_failures) {
             distributionSession().requestInactive();
@@ -197,6 +203,7 @@ void ObjectController::processEvent(Event &event, SubscriptionService &event_ser
                event.eventName() == ObjectStore::ObjectUpdatedEvent::event_name) {
         /* object successfully added/updated to the object store */
         m_consecutiveIngestFailures = 0;
+        if (m_initialObjectPending.exchange(false)) distributionSession().initialDataIngested();
         /* The MBS AS hosts the object from now on, so that a client that loses part of it can repair it even if the session ends first. */
         if (const auto *changed = dynamic_cast<const ObjectStore::ObjectChangedEvent *>(&event)) retainForRepair(changed->objectId());
     }
@@ -253,13 +260,24 @@ void ObjectController::reconfigureObjectStore()
 
 void ObjectController::establishInactiveInputs()
 {
+    m_initialObjectPending = false;
     std::lock_guard<decltype(m_pullObjectIngestersMutex)> guard(m_pullObjectIngestersMutex);
     m_pullIngesters.clear();
     if (distributionSession().getObjectAcquisitionMethod() == "PUSH" && !m_pushIngester) initPushObjectIngester();
 }
 
+bool ObjectController::requiresInitialData() const
+{
+    /* A push is the application provider's to send, and the session reaches ESTABLISHED when its endpoint is listening. */
+    if (!App::self().context()->objectSessionRequiresInitialObject) return false;
+    if (distributionSession().getObjectAcquisitionMethod() != "PULL") return false;
+    const auto &pull_urls = distributionSession().getObjectAcquisitionPullUrls();
+    return pull_urls.has_value() && !pull_urls->empty();
+}
+
 void ObjectController::establishActiveInputs()
 {
+    m_initialObjectPending = requiresInitialData();
     if (distributionSession().getObjectAcquisitionMethod() == "PULL") initPullObjectIngesters();
 }
 

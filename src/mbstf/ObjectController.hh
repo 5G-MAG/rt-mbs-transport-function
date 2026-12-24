@@ -42,6 +42,7 @@ public:
         ,m_packager()
         ,m_nextId(1)
         ,m_consecutiveIngestFailures(0)
+        ,m_initialObjectPending(false)
     { subscribeTo({"ObjectAdded"}, *objectStore()); };
     ObjectController(const ObjectController &) = delete;
     ObjectController(ObjectController &&) = delete;
@@ -98,6 +99,10 @@ public:
 
     virtual void establishInactiveInputs(); /* Inactive state for DistSession */
     virtual void establishActiveInputs();   /* Established state for DistSession */
+    /** Whether the session is held back from ESTABLISHED until the first object it pulls has been ingested.
+     *
+     * True for the PULL acquisition method with objects to pull, when mbstf.objectSessionRequiresInitialObject is set. */
+    virtual bool requiresInitialData() const override;
     virtual void activateOutput();          /* Active state for DistSession */
     virtual void deactivateOutput();        /* Deactivating state for DistSession */
     virtual void flushPackagerQueue();      /* Ensure there are no objects queued for packaging */
@@ -138,6 +143,7 @@ private:
     std::shared_ptr<ObjectPackager> m_packager;
     std::atomic_int m_nextId;
     int m_consecutiveIngestFailures;
+    std::atomic_bool m_initialObjectPending; //< the first object of the pull is still to be ingested (see requiresInitialData())
 };
 
 MBSTF_NAMESPACE_STOP

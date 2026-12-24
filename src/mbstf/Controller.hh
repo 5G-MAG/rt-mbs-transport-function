@@ -59,6 +59,11 @@ public:
        subscribe to its events. The Distribution Session asks once its subscriptions exist. */
     virtual bool ingestFailedDuringSetUp() const { return false; };
 
+    /* Whether the Distribution Session is to be reported ESTABLISHED only after the first data (the first object, or the first packet) has been
+       ingested. The Distribution Session asks as it enters the ESTABLISHED state, and is told by DistributionSession::initialDataIngested() when
+       the data is in. */
+    virtual bool requiresInitialData() const { return false; };
+
     virtual void establishInactiveInputs() = 0; /* Inactive state for DistSession */
     virtual void establishActiveInputs() = 0;   /* Established state for DistSession */
     virtual void activateOutput() = 0;          /* Active state for DistSession */

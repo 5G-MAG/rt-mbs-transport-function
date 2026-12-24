@@ -142,6 +142,9 @@ int Open5GSNetworkFunction::pushEvent(const std::shared_ptr<Open5GSEvent> &event
         ogs_event_free(event->ogsEvent());
         return OGS_ERROR;
     }
+    /* The event thread waits in the poll set and looks into the queue when it wakes: an event pushed from another thread (an ingester's) is
+       otherwise taken up only when something else wakes it, a timer or a request. */
+    ogs_pollset_notify(ogs_app()->pollset);
     return OGS_OK;
 
 }

@@ -134,6 +134,7 @@ DistributionSession::DistributionSession(CJson &json, bool as_request)
     ,m_controller()
     ,m_eventSubscriptions()
     ,m_currentStateFunction()
+    ,m_awaitingInitialData(false)
     ,m_eventTimestamps()
     ,m_subscriptionLocation()
 {
@@ -556,6 +557,15 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
             }
             return true;
         }
+    case LocalEvents::INITIAL_DATA_INGESTED:
+        {
+            /* Pushed by initialDataIngested(); the session may have been deleted since. The event has been reported already, so what is left
+               is to go on to the state that was requested while the session waited for the object. */
+            std::unique_ptr<std::string> dist_session_id(reinterpret_cast<std::string*>(event.sbiData()));
+            const auto &dist_session = App::self().context()->findDistributionSession(*dist_session_id);
+            if (dist_session) dist_session->_transitionTo(dist_session->getState().getValue());
+            return true;
+        }
     case LocalEvents::SUBSCRIPTION_EXPIRED:
         {
             /* Pushed by a subscription's expiry timer (SubscriptionExpiryTimerFunc in
@@ -604,6 +614,24 @@ void DistributionSession::requestInactive()
         App::self().ogsApp()->pushEvent(event);
     } catch (std::exception &ex) {
         ogs_error("Failed to push DEACTIVATE_SESSION event for Distribution Session %s: %s",
+                  distributionSessionId().c_str(), ex.what());
+    }
+}
+
+void DistributionSession::initialDataIngested()
+{
+    if (!m_awaitingInitialData.exchange(false)) return;
+    /* The ESTABLISHED state is reported as soon as the object is in, and not when the event loop gets to the rest: an ingest that ends with this
+       object (a list of one) may take the session to INACTIVE before then, and the state would never have been reported. */
+    ogs_info("Distribution Session %s: the initial data of the ingest has arrived, the session is ESTABLISHED", distributionSessionId().c_str());
+    _registerEvent(DistributionSessionEvents::DATA_INGEST_SESSION_ESTABLISHED);
+    std::shared_ptr<Open5GSEvent> event(new Open5GSEvent(new ogs_event_t));
+    event->ogsEvent()->id = LocalEvents::INITIAL_DATA_INGESTED;
+    event->setSbiData(new std::string(distributionSessionId()));
+    try {
+        App::self().ogsApp()->pushEvent(event);
+    } catch (std::exception &ex) {
+        ogs_error("Failed to push INITIAL_DATA_INGESTED event for Distribution Session %s: %s",
                   distributionSessionId().c_str(), ex.what());
     }
 }
@@ -1103,6 +1131,7 @@ void DistributionSession::_inactiveState(const DistributionSession::Action &acti
     switch (action.getType()) {
     case Action::INIT_STATE:
         ogs_debug("DistributionSession(%p) entering INACTIVE state", this);
+        m_awaitingInitialData = false;
         m_controller->establishInactiveInputs();
         _registerEvent(DistributionSessionEvents::SESSION_DEACTIVATED);
         /* if we are not at the desired state, transition to the next */
@@ -1135,7 +1164,17 @@ void DistributionSession::_establishedState(const DistributionSession::Action &a
     switch (action.getType()) {
     case Action::INIT_STATE:
         ogs_debug("DistributionSession(%p) entering ESTABLISHED state", this);
-        m_controller->establishActiveInputs();
+        {
+            /* Success of the establishment may require the ingest of an initial object, so the state is not reported until the data is in.
+               Basis: 3GPP TS 26.502 V19.6.0, clause 5.3. Decided before the ingest starts, which can end before establishActiveInputs() returns. */
+            const bool await_initial_data = m_controller->requiresInitialData();
+            m_awaitingInitialData = await_initial_data;
+            m_controller->establishActiveInputs();
+            if (await_initial_data) {
+                /* Reported, and the requested state taken up, by initialDataIngested(). A failed ingest of the object takes the session back to INACTIVE. */
+                break;
+            }
+        }
         _registerEvent(DistributionSessionEvents::DATA_INGEST_SESSION_ESTABLISHED);
         if (getState().getValue() != DistSessionState::VAL_ESTABLISHED) _changeState(&DistributionSession::_activeState);
         break;
@@ -1150,6 +1189,8 @@ void DistributionSession::_establishedState(const DistributionSession::Action &a
             case DistSessionState::VAL_ESTABLISHED:
                 break;
             case DistSessionState::VAL_ACTIVE:
+                /* Not before the session has been reported ESTABLISHED: initialDataIngested() takes it up from there. */
+                if (m_awaitingInitialData) break;
                 /* Start ObjectPackager */
                 _changeState(&DistributionSession::_activeState);
                 break;

@@ -68,6 +68,7 @@ Context::Context()
     ,packetModeSchedulingQueueSize(128*1024) // 128KB queue for rate smoothing
     ,maxConcurrentPullIngesters(kDefaultMaxConcurrentPullIngesters)
     ,minimumObjectExpiry(kDefaultMinimumObjectExpiry)
+    ,objectSessionRequiresInitialObject(false)
     ,manifestGlobals()
 {
 }
@@ -281,6 +282,12 @@ bool Context::parseConfig()
                     } else {
                         throw std::out_of_range("Bad configuration node at mbstf.minimumObjectExpiry");
                     }
+                } else if (mbstf_key == "objectSessionRequiresInitialObject") {
+                    Open5GSYamlIter initial_object_iter(mbstf_iter);
+                    if (initial_object_iter.type() != YAML_SCALAR_NODE) {
+                        throw std::out_of_range("Bad configuration node at mbstf.objectSessionRequiresInitialObject");
+                    }
+                    objectSessionRequiresInitialObject = initial_object_iter.valueBool();
                 } else if (mbstf_key == "manifestHandler") {
                     Open5GSYamlIter manifest_handler_iter(mbstf_iter);
                     if (manifest_handler_iter.type() == YAML_MAPPING_NODE) {

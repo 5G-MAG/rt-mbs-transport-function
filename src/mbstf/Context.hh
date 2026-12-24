@@ -203,6 +203,14 @@ public:
      * carousel objects. No clause names a value: it is an operator setting (mbstf.minimumObjectExpiry).
      */
     std::chrono::milliseconds minimumObjectExpiry;
+    /** Whether an Object Distribution Session that pulls its objects is reported ESTABLISHED only once its first object has been ingested.
+     *
+     * TS 26.502 V19.6.0 clause 5.3 (step 13, NOTE 2) leaves it to the provisioned method and its configuration whether success of the establishment
+     * is a network association with the MBS Application Provider or the ingest of an initial object. Nothing in the Nmbstf API
+     * provisions the choice, so it is the operator's (mbstf.objectSessionRequiresInitialObject), and false by default: the session is ESTABLISHED
+     * as the ingest is started, as it always was.
+     */
+    bool objectSessionRequiresInitialObject;
     static constexpr std::chrono::milliseconds kDefaultMinimumObjectExpiry{10000};
     struct {
         /** The maximum time allowed before the manifest will be transmitted again

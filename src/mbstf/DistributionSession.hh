@@ -24,6 +24,7 @@
 #include "ogs-proto.h"
 #include "ogs-sbi.h"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include "openapi/model/DistSessionState.h"
@@ -137,6 +138,14 @@ public:
 
     void haveEmptyQueue();
 
+    /** The initial data of the session's ingest has arrived (the first object of an Object Distribution Session, the first packet of a Packet one).
+     *
+     * Called by the controller of a session that is not reported ESTABLISHED until then (Controller::requiresInitialData()), from the thread that
+     * ingested the data. Reports DATA_INGEST_SESSION_ESTABLISHED, and has the session go on to the state that was requested for it once the event
+     * loop is free. Does nothing when the session was not waiting for the data.
+     */
+    void initialDataIngested();
+
     /** Report SESSION_DEACTIVATED before the session is deleted, if it is active
      * The subscriptions go with the session, so the report is sent now rather than queued.
      */
@@ -237,6 +246,7 @@ private:
     std::shared_ptr<void> m_sharedIngestReservation; //!< PacketIngester::SharedLink, see sharedIngestReservation()
     std::map<std::string, DistributionSessionSubscription> m_eventSubscriptions;
     std::function<void(const Action&)> m_currentStateFunction;
+    std::atomic_bool m_awaitingInitialData; //!< in the ESTABLISHED state, but not yet reported so: see initialDataIngested()
     DistributionSessionEvents m_eventTimestamps;
     std::optional<std::string> m_subscriptionLocation;
 };
