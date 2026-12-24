@@ -353,9 +353,32 @@ static void a_file_that_cannot_be_used_stops_the_daemon(const std::string &daemo
     check(found, "the daemon says why it does not start: " + what);
 }
 
+/* The file that is installed as mbsasd.yaml: with its port changed to a free one, it starts, serves the time, and refuses a publication from an address that its
+   ingest.allowFrom does not list (the example lists a documentation prefix, so 127.0.0.1 is not one of them). */
+static void the_installed_example_starts(const std::string &daemon, const std::string &example)
+{
+    std::ifstream in(example);
+    std::stringstream text;
+    text << in.rdbuf();
+    std::string content = text.str();
+    check(!content.empty(), "the installed example mbsasd.yaml can be read (" + example + ")");
+    if (content.empty()) return;
+    const unsigned port = freePort();
+    const std::string::size_type at = content.find("port: 8889");
+    check(at != std::string::npos, "the example gives the port of the MBS AS (8889)");
+    if (at == std::string::npos) return;
+    content.replace(at, 10, "port: " + std::to_string(port));
+    Daemon running(daemon, content, "example");
+    check(await(port), "the daemon started with the example answers");
+    const Reply time = request("GET", asUrl(port) + "/time");
+    check(time.status == 200, "the example serves the time (GET /time, 200, got " + std::to_string(time.status) + ")");
+    const Reply put = request("PUT", asUrl(port) + "/" + SESSION + "/video/segment-1.m4s", std::string(10, 'x'), {"Content-Type: video/mp4"});
+    check(put.status == 403, "and refuses a publication from an address that is not in its allowFrom (403, got " + std::to_string(put.status) + ")");
+}
+
 int main(int argc, char **argv)
 {
-    if (argc < 2) { std::printf("usage: %s <path of open5gs-mbsasd>\n", argv[0]); return 2; }
+    if (argc < 2) { std::printf("usage: %s <path of open5gs-mbsasd> [path of the installed mbsasd.yaml]\n", argv[0]); return 2; }
     const std::string daemon(argv[1]);
     char dir[] = "/tmp/mbsasd-XXXXXX";
     if (!mkdtemp(dir)) { std::printf("mkdtemp failed\n"); return 2; }
@@ -374,6 +397,8 @@ int main(int argc, char **argv)
     a_file_that_cannot_be_used_stops_the_daemon(daemon, "logger:\n  level: info\nglobal:\nmbsasd:\n  addr: example.org\n  createSessionsOnPush: true\n  ingest:\n    allowFrom: 127.0.0.1\n", "not an IP address", "bad-addr");
     a_file_that_cannot_be_used_stops_the_daemon(daemon, configuration(p, "  createSessionsOnPush: true\n  ingest: {}\n"), "mbsasd.ingest needs allowFrom", "bad-ingest");
     a_file_that_cannot_be_used_stops_the_daemon(daemon, configuration(p, "  createSessionsOnPush: true\n  pull:\n    origin: ftp://example.org/\n"), "mbsasd.pull.origin", "bad-pull");
+
+    if (argc > 2) the_installed_example_starts(daemon, argv[2]);
 
     curl_global_cleanup();
     std::filesystem::remove_all(g_dir);

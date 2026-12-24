@@ -286,7 +286,7 @@ test('test_mbs_as_pull',
 # The MBS AS as an entity of its own (TS 26.502 clauses 4.3.1 and 4.3.4): open5gs-mbsasd takes publications, fetches objects and serves byte ranges without the MBSTF, see the test's own file comment.
 test('test_mbsasd_standalone',
     executable('testMbsAsdStandalone', 'test_ac7a8e5b6943_standalone_mbs_as.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads')])
-    ,args : [mbsasd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+    ,args : [mbsasd_exe, meson.project_build_root() / 'src' / 'mbstf' / 'mbsasd.yaml'], verbose: true, timeout: 300, protocol: 'exitcode')
 
 # Object repair: the MBS AS redirects repair requests to the Session Description of a broadcast/multicast repair session when the operator's thresholds are met (TS 26.346 clauses 9.3.7.1 and 9.3.7.3), see the test's own file comment.
 test('test_repair_broadcast_redirect',

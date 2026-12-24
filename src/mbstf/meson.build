@@ -297,6 +297,7 @@ mbstf_sources = files('''
 
 mbstf_config_source = '''
     mbstf.yaml
+    mbsasd.yaml
 '''.split()
 
 mbstf_include = include_directories('.')

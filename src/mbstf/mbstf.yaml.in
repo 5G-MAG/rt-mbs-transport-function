@@ -297,7 +297,8 @@ mbstf:
     # receive intact (TS 26.517 clause 10). An object is served at {base URL}/{Distribution Session id}/{path of the object}. The MBS AS is only
     # started when this entry is present, and only the first entry is used; the entry takes no "advertise" name. It listens on this address and
     # port, so give it a port (not 0). The MBSF announces the base URL to the clients: set mbsf.objectRepairParameters.objectRepairBaseLocator to
-    # "http://{address}:{port}" of this entry and mbsf.objectRepairParameters.hostedBy to mbstf.
+    # "http://{address}:{port}" of this entry and mbsf.objectRepairParameters.hostedBy to mbstf. An MBS AS that is not co-located with the MBSTF (for
+    # instance in the domain of the MBS Application Provider) is the same server as a process of its own, open5gs-mbsasd, configured by mbsasd.yaml.
     #mbsAs:
     #  - addr: 127.0.0.68
     #    port: 8889
