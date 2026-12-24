@@ -127,6 +127,23 @@ public:
                                                            const std::optional<InterfaceMetadata> &interface,
                                                            const AppMetadata &app);
 
+    /** Answer a request with a redirection to another MBSTF service instance.
+     *
+     * Sends the status (307 Temporary Redirect or 308 Permanent Redirect) with the Location header, the 3gpp-Sbi-Target-Nf-Id header when the
+     * target has an NF instance ID, and a RedirectResponse with no attribute as the content.
+     * Basis: 3GPP TS 29.581 V19.3.0, clauses 5.2.2.2.1 and 6.1.10.
+     *
+     * \param stream           The stream the request arrived on.
+     * \param status           307 or 308.
+     * \param location         The URI of the resource at the target.
+     * \param target_nf_id     The value of the 3gpp-Sbi-Target-Nf-Id header, if any.
+     * \param interface        The API that is answering.
+     * \param app              The description of this application.
+     */
+    static bool sendRedirect(Open5GSSBIStream &stream, int status, const std::string &location,
+                             const std::optional<std::string> &target_nf_id,
+                             const std::optional<InterfaceMetadata> &interface, const AppMetadata &app);
+
     static std::shared_ptr<Open5GSSBIResponse> populateResponse(std::shared_ptr<Open5GSSBIResponse> &response, const std::string &content, int status);
 
     /** Refuse a request whose Content-Encoding names a coding this NF does not decode.

@@ -247,3 +247,8 @@ test('test_initial_object_daemon',
 test('test_packet_ingester_loopback',
     executable('testPacketIngesterLoopback', 'test_85d35146f446_packet_ingester_loopback.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# Nmbstf-distsession: a request that the operator has moved to another MBSTF instance is answered 307 or 308 with the Location, the 3gpp-Sbi-Target-Nf-Id header and a RedirectResponse (TS 29.581 clauses 5.2.2 and 6.1.10), see the test's own file comment.
+test('test_redirect_response',
+    executable('testRedirectResponse', 'test_62a201bbbb9b_7cc5160914c9_cce73607f3c6_2513e3a1c08d_redirect_response.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

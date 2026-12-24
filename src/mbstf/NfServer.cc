@@ -328,6 +328,18 @@ bool NfServer::refuseUnsupportedContentCoding(Open5GSSBIRequest &request, Open5G
     return true;
 }
 
+bool NfServer::sendRedirect(Open5GSSBIStream &stream, int status, const std::string &location,
+                            const std::optional<std::string> &target_nf_id,
+                            const std::optional<InterfaceMetadata> &interface, const AppMetadata &app)
+{
+    /* A redirected request is sent again at the target, with the Location that names the resource there. The RedirectResponse has no attribute
+       to carry: its cause is for the redirection of an SCP or a SEPP only. */
+    std::shared_ptr<Open5GSSBIResponse> response(newResponse(location, "application/json", std::nullopt, std::nullopt, 0, std::nullopt, interface, app));
+    if (target_nf_id) response->headerSet("3gpp-Sbi-Target-Nf-Id", *target_nf_id);
+    populateResponse(response, "{}", status);
+    return Open5GSSBIServer::sendResponse(stream, *response);
+}
+
 std::shared_ptr<Open5GSSBIResponse> NfServer::populateResponse(std::shared_ptr<Open5GSSBIResponse> &response, const std::string &content, int status)
 {
     response->contentLength(content.size());

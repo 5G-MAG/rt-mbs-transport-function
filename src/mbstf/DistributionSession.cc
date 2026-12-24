@@ -38,6 +38,7 @@
 #include "Controller.hh"
 #include "ControllerFactory.hh"
 #include "PacketIngester.hh"
+#include "RedirectControl.hh"
 #include "utilities.hh"
 #include "DistributionSessionEvents.hh"
 #include "DistributionSessionNotificationEvent.hh"
@@ -309,6 +310,27 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                                                                   message, app_meta, api, "Not Implemented",
                                                                   "Method not supported by any resource of this API"));
                             return true;
+                        }
+
+                        /* What the operator has moved to another MBSTF (mbstf.redirect) is redirected before the session is looked up.
+                           Basis: 3GPP TS 29.581 V19.3.0, clauses 5.2.2.2.1 and 6.1.10. */
+                        if (method != OGS_SBI_HTTP_METHOD_OPTIONS) {
+                            const char *redirect_resource1 = message.resourceComponent(1);
+                            std::optional<RedirectControl::Target> redirect;
+                            if (redirect_resource1) {
+                                redirect = RedirectControl::sessionTarget(redirect_resource1);
+                            } else if (method == OGS_SBI_HTTP_METHOD_POST) {
+                                redirect = RedirectControl::createTarget();
+                            }
+                            if (redirect) {
+                                std::ostringstream path;
+                                path << "/" << message.serviceName() << "/" << message.apiVersion();
+                                for (int i = 0; message.resourceComponent(i); i++) path << "/" << message.resourceComponent(i);
+                                ogs_info("Redirecting %s of %s to %s", method.c_str(), path.str().c_str(), redirect->apiRoot.c_str());
+                                ogs_assert(true == NfServer::sendRedirect(stream, redirect->statusCode(), redirect->location(path.str()),
+                                                                          redirect->targetNfIdHeader(), api, app_meta));
+                                return true;
+                            }
                         }
 
                         const char *ptr_resource1 = message.resourceComponent(1);

@@ -23,6 +23,7 @@
 #include <chrono>
 #include <format>
 #include <map>
+#include <regex>
 #include <memory>
 #include <string>
 #include <cstring>
@@ -33,6 +34,7 @@
 #include "common.hh"
 #include "mbstf-version.h"
 #include "AdmissionControl.hh"
+#include "RedirectControl.hh"
 #include "App.hh"
 #include "Controller.hh"
 #include "DistributionSession.hh"
@@ -273,6 +275,11 @@ bool Context::parseConfig()
                     } else {
                         AdmissionControl::maxRequestRate(static_cast<unsigned>(value));
                     }
+                } else if (mbstf_key == "redirect") {
+                    /* the places that requests of the Nmbstf-distsession API are sent to instead of being served; see RedirectControl.hh */
+                    Open5GSYamlIter redirect_iter(mbstf_iter);
+                    if (redirect_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.redirect");
+                    parseRedirect(redirect_iter);
                 } else if (mbstf_key == "minimumObjectExpiry") {
                     Open5GSYamlIter expiry_iter(mbstf_iter);
                     if (expiry_iter.type() == YAML_SCALAR_NODE) {
@@ -416,6 +423,75 @@ void Context::parseCacheControl(Open5GSYamlIter &iter) {
             ogs_error("Cache control value for %s of \"%s\" is too big for integer storage.", cc_key.c_str(), cc_val.c_str());
         } catch (std::invalid_argument &ex) {
             ogs_error("Cache control value for %s of \"%s\" is not understood as an integer.", cc_key.c_str(), cc_val.c_str());
+        }
+    }
+}
+
+static RedirectControl::Target parseRedirectTarget(const std::string &where, Open5GSYamlIter &iter, std::optional<std::string> *dist_session_id)
+{
+    RedirectControl::Target target;
+    bool has_api_root = false;
+    std::optional<std::string> id;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter value_iter(iter);
+        if (value_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range(std::format("Bad configuration node at {}.{}", where, key));
+        const std::string value(value_iter.value() ? value_iter.value() : "");
+        if (key == "apiRoot") {
+            if (!RedirectControl::apiRootValid(value)) {
+                throw std::out_of_range(std::format("Bad configuration value at {}.apiRoot: \"{}\" is not the apiRoot of an HTTP or HTTPS server", where, value));
+            }
+            target.apiRoot = RedirectControl::normalisedApiRoot(value);
+            has_api_root = true;
+        } else if (key == "nfInstanceId") {
+            static const std::regex uuid("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+            if (!std::regex_match(value, uuid)) throw std::out_of_range(std::format("Bad configuration value at {}.nfInstanceId: \"{}\" is not a UUID", where, value));
+            target.nfInstanceId = value;
+        } else if (key == "nfServiceInstanceId") {
+            if (value.empty() || value.find_first_of(" \t;,\"") != std::string::npos) {
+                throw std::out_of_range(std::format("Bad configuration value at {}.nfServiceInstanceId: \"{}\" is not a token", where, value));
+            }
+            target.nfServiceInstanceId = value;
+        } else if (key == "permanent") {
+            if (value != "true" && value != "false") throw std::out_of_range(std::format("Bad configuration value at {}.permanent: \"{}\" is not true or false", where, value));
+            target.permanent = value == "true";
+        } else if (key == "distSessionId" && dist_session_id) {
+            if (value.empty() || value.find('/') != std::string::npos) throw std::out_of_range(std::format("Bad configuration value at {}.distSessionId: \"{}\"", where, value));
+            id = value;
+        } else {
+            ogs_warn("Unknown key `%s.%s` in configuration", where.c_str(), key.c_str());
+        }
+    }
+    if (!has_api_root) throw std::out_of_range(std::format("Missing configuration value at {}.apiRoot", where));
+    if (target.nfServiceInstanceId && !target.nfInstanceId) {
+        throw std::out_of_range(std::format("Bad configuration at {}: nfServiceInstanceId needs nfInstanceId, as the header names the NF instance first", where));
+    }
+    if (dist_session_id) {
+        if (!id) throw std::out_of_range(std::format("Missing configuration value at {}.distSessionId", where));
+        *dist_session_id = id;
+    }
+    return target;
+}
+
+void Context::parseRedirect(Open5GSYamlIter &iter)
+{
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (key == "create") {
+            if (child.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.redirect.create");
+            RedirectControl::createTarget(parseRedirectTarget("mbstf.redirect.create", child, nullptr));
+        } else if (key == "sessions") {
+            if (child.type() != YAML_SEQUENCE_NODE) throw std::out_of_range("Bad configuration node at mbstf.redirect.sessions");
+            while (child.next()) {
+                Open5GSYamlIter entry(child);
+                if (entry.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.redirect.sessions");
+                std::optional<std::string> id;
+                const RedirectControl::Target target = parseRedirectTarget("mbstf.redirect.sessions", entry, &id);
+                RedirectControl::sessionTarget(*id, target);
+            }
+        } else {
+            ogs_warn("Unknown key `mbstf.redirect.%s` in configuration", key.c_str());
         }
     }
 }
