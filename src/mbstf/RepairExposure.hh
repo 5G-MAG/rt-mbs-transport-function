@@ -25,12 +25,12 @@
 
 MBSTF_NAMESPACE_START
 
-/** What the MBSTF tells an MBS AS that ingests objects by pull at MBS-12, as the configuration (mbstf.repairExposureBaseUrl) gives it.
+/** What the MBSTF tells an MBS AS that ingests objects by pull at MBS-12: the configuration (mbstf.repairExposureBaseUrl) or, when that is not given,
+ * the address that the MBS AS server listens on (Context::startMbsAs).
  *
  * The content server that the objects are fetched from is the MBS AS server of the MBSTF (mbstf.mbsAs), which serves an object of a Distribution
- * Session at {base URL}/{Distribution Session id}/{path of the object}. The base URL by which an MBS AS outside the MBSTF reaches that server is the
- * operator's to give; a session is told it, with its id, as its Object repair exposure base URL, while the server runs.
- * Basis: 3GPP TS 26.502 V19.6.0, clause 4.3.3.2.
+ * Session at {base URL}/{Distribution Session id}/{path of the object}. A session is told the base URL, with its id, as its Object repair exposure
+ * base URL, while the server runs. Basis: 3GPP TS 26.502 V19.6.0, clause 4.3.3.2.
  */
 class RepairExposure {
 public:

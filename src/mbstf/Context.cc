@@ -480,6 +480,29 @@ void Context::startMbsAs()
     }
     m_mbsAsServer = std::move(server);
     repairRegistry = registry;
+    if (!RepairExposure::baseUrl()) {
+        /* A session that is ingested by pull is told the endpoint of the MBSTF, which is the address that its MBS AS server listens on when the
+           operator does not name another; a wildcard address is not one that an MBS AS can reach.
+           Basis: 3GPP TS 26.502 V19.6.0, clause 5.3. */
+        const auto *address = reinterpret_cast<const struct sockaddr *>(&*mbsAs.address);
+        char host[INET6_ADDRSTRLEN] = "";
+        bool wildcard = false;
+        if (address->sa_family == AF_INET6) {
+            const auto *in6 = reinterpret_cast<const struct sockaddr_in6 *>(address);
+            wildcard = IN6_IS_ADDR_UNSPECIFIED(&in6->sin6_addr);
+            inet_ntop(AF_INET6, &in6->sin6_addr, host, sizeof(host));
+        } else {
+            const auto *in4 = reinterpret_cast<const struct sockaddr_in *>(address);
+            wildcard = in4->sin_addr.s_addr == htonl(INADDR_ANY);
+            inet_ntop(AF_INET, &in4->sin_addr, host, sizeof(host));
+        }
+        if (wildcard) {
+            ogs_warn("mbstf.mbsAs listens on a wildcard address that an MBS AS cannot fetch from: set mbstf.repairExposureBaseUrl, or a session that is ingested by pull is given no endpoint");
+        } else {
+            RepairExposure::baseUrl(std::format("{}://{}{}{}:{}", m_mbsAsServer->tlsEnabled() ? "https" : "http", address->sa_family == AF_INET6 ? "[" : "", host,
+                                                address->sa_family == AF_INET6 ? "]" : "", static_cast<unsigned>(m_mbsAsServer->port())));
+        }
+    }
     RepairExposure::served(true);
     ogs_info("MBS AS listening on port %u (%s); objects are kept %lld s, at most %zu octets per Distribution Session",
              static_cast<unsigned>(m_mbsAsServer->port()), m_mbsAsServer->tlsEnabled() ? "HTTPS" : "HTTP", static_cast<long long>(repairRetention.count()), repairMaxOctetsPerSession);

@@ -23,7 +23,9 @@
  * {base URL}/{Distribution Session id}/{path of the object}. mbstf.repairExposureBaseUrl is the base URL at which an MBS AS outside the MBSTF reaches
  * that server; the Object repair exposure base URL of a session is it followed by the id of the session and a slash. The MBSTF assigns it, in the
  * answer to the create request, to an object Distribution Session that names no ingest endpoint of an MBS AS (objRepairIngestBaseUrl), and takes back
- * the one that a request brings (the assigner is the MBSTF). Nothing is assigned when the option is not set. An update cannot change it, only remove it.
+ * the one that a request brings (the assigner is the MBSTF). Without the option the base URL is the address and port that the MBS AS listens on
+ * (http, or https when it has a certificate), and when that is a wildcard address, which no MBS AS can reach, nothing is assigned. An update cannot
+ * change it, only remove it.
  */
 
 #include <fcntl.h>
@@ -298,17 +300,37 @@ static void an_MBS_AS_that_ingests_by_pull_is_given_an_endpoint_to_fetch_from(co
     if (switched.status / 100 != 2) std::printf("      status %ld, body %s\n", switched.status, switched.body.c_str());
 }
 
-static void without_the_option_nothing_is_assigned(const std::string &daemon)
+/* The clause has the MBSTF nominate the endpoint in its response, so a deployment that does not say how the MBS AS reaches the server gets the address
+ * that the server listens on; one that listens on a wildcard address has no address to give. */
+static void without_the_option_the_endpoint_is_the_address_of_the_MBS_AS(const std::string &daemon)
 {
     const unsigned api_port = freePort();
-    Daemon running(daemon, withMbsAs(api_port, freePort(), ""), "none");
+    const unsigned as_port = freePort();
+    Daemon running(daemon, withMbsAs(api_port, as_port, ""), "derived");
 
     const Reply created = create(api_port, SESSION_1, 1001, "");
     check(created.status == 201, "no exposure base URL configured: a session is created");
-    check(attribute(created, "objRepairExpBaseUrl").empty(), "no exposure base URL configured: none is assigned");
+    const std::string derived = "http://127.0.0.1:" + std::to_string(as_port) + "/" + SESSION_1 + "/";
+    check(attribute(created, "objRepairExpBaseUrl") == derived,
+          "no exposure base URL configured: the endpoint is the address and port of the MBS AS and the id of the session");
+    if (attribute(created, "objRepairExpBaseUrl") != derived) std::printf("      objRepairExpBaseUrl: %s\n", attribute(created, "objRepairExpBaseUrl").c_str());
+    check(request("GET", derived + "missing.txt", "", "").status == 404, "no exposure base URL configured: the endpoint is served");
+    const Reply claimed = create(api_port, SESSION_2, 1002, ", \"objRepairExpBaseUrl\": \"http://elsewhere.example/objects/\"");
+    check(claimed.status == 201 && attribute(claimed, "objRepairExpBaseUrl") == "http://127.0.0.1:" + std::to_string(as_port) + "/" + SESSION_2 + "/",
+          "no exposure base URL configured: one that a request brings is replaced by the endpoint of the MBS AS");
+}
+
+static void on_a_wildcard_address_without_the_option_nothing_is_assigned(const std::string &daemon)
+{
+    const unsigned api_port = freePort();
+    Daemon running(daemon, configuration(api_port, "  mbsAs:\n    - addr: 0.0.0.0\n      port: " + std::to_string(freePort()) + "\n"), "wildcard");
+
+    const Reply created = create(api_port, SESSION_1, 1001, "");
+    check(created.status == 201, "MBS AS on a wildcard address: a session is created");
+    check(attribute(created, "objRepairExpBaseUrl").empty(), "MBS AS on a wildcard address, no exposure base URL configured: none is assigned");
     const Reply claimed = create(api_port, SESSION_2, 1002, ", \"objRepairExpBaseUrl\": \"http://elsewhere.example/objects/\"");
     check(claimed.status == 201 && attribute(claimed, "objRepairExpBaseUrl").empty(),
-          "no exposure base URL configured: one that a request brings is not kept, as nothing of the MBSTF is behind it");
+          "MBS AS on a wildcard address, no exposure base URL configured: one that a request brings is not kept");
 }
 
 /* An exposure base URL that nothing is served at, or that cannot be used, stops the daemon at start rather than being handed out. */
@@ -334,7 +356,8 @@ int main(int argc, char **argv)
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
     an_MBS_AS_that_ingests_by_pull_is_given_an_endpoint_to_fetch_from(daemon);
-    without_the_option_nothing_is_assigned(daemon);
+    without_the_option_the_endpoint_is_the_address_of_the_MBS_AS(daemon);
+    on_a_wildcard_address_without_the_option_nothing_is_assigned(daemon);
     a_setting_that_cannot_be_used_stops_the_daemon(daemon, "  repairExposureBaseUrl: http://127.0.0.1:9/\n", "repairExposureBaseUrl with no mbsAs");
     a_setting_that_cannot_be_used_stops_the_daemon(daemon, "  mbsAs:\n    - addr: 127.0.0.1\n      port: " + std::to_string(freePort()) +
                                                           "\n  repairExposureBaseUrl: not a url\n", "repairExposureBaseUrl that is not a URL");

@@ -330,9 +330,11 @@ mbstf:
     #repairIngestMethod: PUT
     # An MBS AS that is not co-located with the MBSTF can also ingest by pull (TS 26.502 clause 4.3.4, MBS-12): it fetches the objects from the MBS AS
     # server of this MBSTF (mbstf.mbsAs above, which has to be configured), at {base URL}/{Distribution Session id}/{path of the object}.
-    # repairExposureBaseUrl is the base URL at which that MBS AS reaches the server, "http://{host}:{port}" of mbsAs. It is returned to the MBSF as
-    # objRepairExpBaseUrl, followed by the Distribution Session id, in the answer to the create request of an object Distribution Session that
-    # carries no objRepairIngestBaseUrl (the two are mutually exclusive). Not set: no exposure base URL is assigned.
+    # The base URL at which that MBS AS reaches the server is returned to the MBSF as objRepairExpBaseUrl, followed by the Distribution Session id, in
+    # the answer to the create request of an object Distribution Session that carries no objRepairIngestBaseUrl (the two are mutually exclusive).
+    # Not set: it is "http://{host}:{port}" of mbsAs ("https" when mbsAs has a tls block); an mbsAs with a wildcard address (0.0.0.0 or ::) has none
+    # to give, and then no endpoint is assigned. repairExposureBaseUrl says another base URL when the MBS AS reaches the server by a different
+    # address or name, for instance behind a proxy or a NAT.
     #repairExposureBaseUrl: http://mbstf.example.org:8889
     # Redirection of object repair to a broadcast/multicast repair session (TS 26.346 clauses 9.3.7.1 and 9.3.7.3). How a repair server decides to do
     # it is left open by the specification, so nothing is redirected unless this block is present. requests repair requests (GET) for objects of one
