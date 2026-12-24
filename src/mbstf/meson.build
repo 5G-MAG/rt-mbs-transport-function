@@ -259,6 +259,7 @@ libmbstf = static_library('mbstf',
                     rt_libflute_dep,
                     boost_dep,
                     uuid_dep,
+                    zlib_dep,
                     libmpdpp_dep],
     install : false)
 
@@ -271,6 +272,7 @@ libmbstf_dep = declare_dependency(
                     rt_libflute_dep,
                     boost_dep,
                     uuid_dep,
+                    zlib_dep,
                     libmpdpp_dep])
 libmbstf_whole_dep = declare_dependency(
     link_whole : libmbstf,
@@ -281,6 +283,7 @@ libmbstf_whole_dep = declare_dependency(
                     rt_libflute_dep,
                     boost_dep,
                     uuid_dep,
+                    zlib_dep,
                     libmpdpp_dep])
 
 mbstf_sources = files('''
