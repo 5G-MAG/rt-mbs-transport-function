@@ -298,6 +298,11 @@ test('test_distsession_update_response_and_location',
     executable('testDistSessionUpdateResponseAndLocation', 'test_d61d0c96f7e3_fca1d7ab2cd4_distsession_update_response_and_location.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
 
+# Segment streaming operating mode: one Application Service Entry Point, taken with its Content-Type from the object that is pushed or pulled, see the test's own file comment.
+test('test_entry_point_content_type',
+    executable('testEntryPointContentType', 'test_17de911b5185_entry_point_content_type.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads')])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
 # Nmbstf-distsession: a request whose Content-Length is not the length of its content is answered 411 INCORRECT_LENGTH by the HTTP/2 server of the SBI library (TS 29.500 clauses 5.2.7.1 and 5.2.7.2), see the test's own file comment.
 python3_for_tests = find_program('python3', required: true)
 test('test_content_length_411',
