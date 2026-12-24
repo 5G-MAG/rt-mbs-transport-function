@@ -268,6 +268,11 @@ test('test_mbs_as_ingest_endpoint',
     executable('testMbsAsIngestEndpoint', 'test_f03a40022abb_mbs_as_ingest_endpoint.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
 
+# Object repair, pull-based ingest: the MBS AS server of the MBSTF fetches the objects it does not hold from an endpoint of the MBSTF and caches them (TS 26.502 clause 4.3.4), see the test's own file comment.
+test('test_mbs_as_pull',
+    executable('testMbsAsPull', 'test_eed84d37f556_mbs_as_pull.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads')])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
 # Object repair: the MBS AS redirects repair requests to the Session Description of a broadcast/multicast repair session when the operator's thresholds are met (TS 26.346 clauses 9.3.7.1 and 9.3.7.3), see the test's own file comment.
 test('test_repair_broadcast_redirect',
     executable('testRepairBroadcastRedirect', 'test_5d9ff15cc40a_255676dc688c_8da9040ce5ba_ad3f7658010b_repair_broadcast_redirect.cc', install:false, dependencies : [dependency('libcurl', required: true)])

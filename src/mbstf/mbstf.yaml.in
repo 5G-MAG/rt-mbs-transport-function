@@ -312,6 +312,21 @@ mbstf:
     #mbsAsIngest:
     #  allowFrom:
     #    - 192.0.2.10
+    # Pull-based ingest by the MBS AS of this MBSTF (TS 26.502 clause 4.3.4, MBS-12): the MBS AS "behaves as a reverse proxy and may cache the objects".
+    # With mbsAsPull an object that this MBS AS (mbsAs above, which has to be configured) does not hold is fetched from an endpoint of an MBSTF, kept
+    # as every object is kept (repairRetentionSeconds, repairMaxOctetsPerSession), and served; the next request for it is not passed on. The MBS AS is
+    # configured with the endpoint at MBS-9, which the specification does not define, so it is given here: origin is the base URL of an MBS AS server
+    # of an MBSTF (its repairExposureBaseUrl, or the address of its mbsAs), from which the object of a Distribution Session is fetched at
+    # {origin}/{Distribution Session id}/{path of the object}; sessions gives a Distribution Session an endpoint of its own, baseUrl, which is the
+    # objRepairExpBaseUrl that the MBSTF answered with for it (it ends with the id of the session) and to which the path of the object is appended.
+    # An MBSTF that answers 404 is answered 404, one that does not answer within timeoutSeconds (default 10) 504, and any other failure 502. Not set:
+    # nothing is fetched. A server that pulls serves each connection on a thread of its own, and closes an idle connection after a minute.
+    #mbsAsPull:
+    #  origin: http://mbstf.example.org:8889
+    #  timeoutSeconds: 10
+    #  sessions:
+    #    - distSessionId: 3e3dc3fb-0677-42a3-86c6-bc44e3544b01
+    #      baseUrl: http://mbstf2.example.org:8889/3e3dc3fb-0677-42a3-86c6-bc44e3544b01
     # TLS (TS 26.517 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces"). Add a tls block to the entry to serve HTTPS, and only
     # HTTPS, on that port: "pem" is the file of the certificate (followed by any intermediates), "key" the file of its private key, and
     # "password" the password of the key if it is encrypted. A block whose files cannot be used (unreadable, a directory, empty, not PEM, a key that is not the

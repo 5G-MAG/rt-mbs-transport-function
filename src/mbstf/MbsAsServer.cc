@@ -15,9 +15,12 @@
  * under the License.
  */
 
+#include <curl/curl.h>
 #include <microhttpd.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -31,6 +34,7 @@
 #include "ogs-sbi.h" // include before "common.hh" to ensure correct logging domain
 
 #include "common.hh"
+#include "Curl.hh"
 #include "MbsAsResponse.hh"
 #include "MbsAsServer.hh"
 #include "MbsAsTimeService.hh"
@@ -55,6 +59,8 @@ struct MbsAsContext {
     std::shared_ptr<RepairRegistry> registry;
     std::string serverHeader;
     MbsAsIngest::Settings ingest;
+    MbsAsPull::Settings pull;
+    std::mutex fetchMutex;  //!< one fetch at a time, so that the requests for an object that is being fetched wait for it and then find it
 };
 
 /* A publication that is being received: the request that is refused as soon as its header fields say so is kept as \p status, and the body that
@@ -177,6 +183,131 @@ MHD_Result publication(MbsAsContext &context, struct MHD_Connection *connection,
     return answer(reply);
 }
 
+/* What came back from the MBSTF for an object. */
+struct FetchState {
+    long status = 0;
+    std::vector<unsigned char> body;
+    std::size_t limit = 0;
+    bool tooLarge = false;
+    std::string entityTag;
+    std::string mediaType;
+    std::string lastModified;
+};
+
+size_t onFetchedBody(char *data, size_t size, size_t count, void *user)
+{
+    auto *state = static_cast<FetchState *>(user);
+    if (state->body.size() + size * count > state->limit) {
+        state->tooLarge = true;
+        return 0;
+    }
+    state->body.insert(state->body.end(), reinterpret_cast<unsigned char *>(data), reinterpret_cast<unsigned char *>(data) + size * count);
+    return size * count;
+}
+
+size_t onFetchedHeader(char *data, size_t size, size_t count, void *user)
+{
+    auto *state = static_cast<FetchState *>(user);
+    const std::string line(data, size * count);
+    if (line.starts_with("HTTP/")) {
+        // a new response (an interim one, or the one that follows it): what was read of the earlier one does not apply
+        state->entityTag.clear();
+        state->mediaType.clear();
+        state->lastModified.clear();
+        return size * count;
+    }
+    const auto colon = line.find(':');
+    if (colon == std::string::npos) return size * count;
+    std::string name = line.substr(0, colon);
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+    std::string value = trimmed(line.substr(colon + 1));
+    while (!value.empty() && (value.back() == '\r' || value.back() == '\n')) value.pop_back();
+    if (name == "etag") state->entityTag = value;
+    else if (name == "content-type") state->mediaType = value;
+    else if (name == "last-modified") state->lastModified = value;
+    return size * count;
+}
+
+/* An object fetched from the MBSTF, or the status that says why not: 404 when the MBSTF does not have it, 504 when it did not answer in time, 502 for any
+   other failure (it cannot be reached, it answers an error or a redirection, or the object is longer than a session may keep). */
+struct Fetched {
+    unsigned failure = 0;
+    RepairObjectStore::Object object;
+};
+
+Fetched fetchObject(const MbsAsContext &context, const std::string &url)
+{
+    Fetched result;
+    CURL *curl = curl_easy_init();
+    if (!curl) {
+        result.failure = 502;
+        return result;
+    }
+    FetchState state;
+    state.limit = context.registry->maxOctetsPerSession();
+    const long timeout_ms = static_cast<long>(context.pull.timeout.count()) * 1000;
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, onFetchedBody);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &state);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, onFetchedHeader);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &state);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout_ms);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, std::min(timeout_ms, 10000L));
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_PATH_AS_IS, 1L);
+    const std::string ca_file = Curl::caFile();
+    if (!ca_file.empty()) curl_easy_setopt(curl, CURLOPT_CAINFO, ca_file.c_str());
+    const CURLcode code = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &state.status);
+    curl_easy_cleanup(curl);
+
+    if (code == CURLE_OPERATION_TIMEDOUT) {
+        ogs_warn("MBS AS: the MBSTF did not answer within %lld s for %s", static_cast<long long>(context.pull.timeout.count()), url.c_str());
+        result.failure = 504;
+    } else if (code != CURLE_OK) {
+        ogs_warn("MBS AS: %s could not be fetched from the MBSTF: %s%s", url.c_str(), curl_easy_strerror(code), state.tooLarge ? " (the object is longer than a session may keep)" : "");
+        result.failure = 502;
+    } else if (state.status == 404 || state.status == 410) {
+        result.failure = 404;
+    } else if (state.status != 200) {
+        ogs_warn("MBS AS: the MBSTF answered %ld for %s", state.status, url.c_str());
+        result.failure = 502;
+    } else {
+        result.object.data = std::make_shared<const RepairObjectStore::Data>(std::move(state.body));
+        result.object.entityTag = state.entityTag;
+        result.object.mediaType = state.mediaType;
+        const auto modified = state.lastModified.empty() ? std::nullopt : mbsas::detail::parseHttpDate(state.lastModified);
+        result.object.lastModified = modified ? std::chrono::system_clock::from_time_t(*modified) : std::chrono::system_clock::now();
+    }
+    return result;
+}
+
+/* The object that a request names, from the registry or, when the server is set to pull and has not got it, from the MBSTF: what is fetched is kept in
+   the registry as any object is (so it is not asked for again until its retention has run out), and only one fetch runs at a time, so that the requests
+   that came while it ran find the object when they get their turn. Returns the object, or the status to answer when there is none.
+   Basis: 3GPP TS 26.502 V19.6.0, clause 4.3.4. */
+std::shared_ptr<const RepairObjectStore::Object> findObject(MbsAsContext &context, const std::string &session_id, const std::string &path, unsigned &failure)
+{
+    failure = 404;
+    auto object = context.registry->get(session_id, path, RepairObjectStore::clock_type::now());
+    if (object || !context.pull.enabled()) return object;
+    const auto source = context.pull.urlFor(session_id, path);
+    if (!source) return nullptr;
+
+    std::lock_guard<std::mutex> lock(context.fetchMutex);
+    object = context.registry->get(session_id, path, RepairObjectStore::clock_type::now());
+    if (object) return object;
+    Fetched fetched = fetchObject(context, *source);
+    if (fetched.failure) {
+        failure = fetched.failure;
+        return nullptr;
+    }
+    object = std::make_shared<const RepairObjectStore::Object>(fetched.object);
+    context.registry->put(session_id, path, std::move(fetched.object), RepairObjectStore::clock_type::now());
+    return object;
+}
+
 }  // namespace
 
 static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, const char *url, const char *method,
@@ -216,12 +347,11 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
 
     std::string session_id, path;
     std::shared_ptr<const RepairObjectStore::Object> object;
-    if (url && MbsAsServer::splitUrl(url, session_id, path)) {
-        object = server->registry->get(session_id, path, RepairObjectStore::clock_type::now());
-    }
+    unsigned failure = 404;
+    if (url && MbsAsServer::splitUrl(url, session_id, path)) object = findObject(*server, session_id, path, failure);
     if (!object) {
         mbsas::Reply reply;
-        reply.status = 404;
+        reply.status = failure;
         return answer(reply);
     }
 
@@ -241,7 +371,8 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
 }
 
 MbsAsServer::MbsAsServer(const struct sockaddr_storage &address, const std::shared_ptr<RepairRegistry> &registry, const std::string &server_header,
-                         std::chrono::seconds housekeeping, const std::optional<TlsFiles> &tls, const MbsAsIngest::Settings &ingest)
+                         std::chrono::seconds housekeeping, const std::optional<TlsFiles> &tls, const MbsAsIngest::Settings &ingest,
+                         const MbsAsPull::Settings &pull)
     :m_daemon(nullptr), m_context(nullptr), m_registry(registry), m_tlsEnabled(tls.has_value()), m_housekeepingStop(false)
 {
     if (tls) {
@@ -253,10 +384,13 @@ MbsAsServer::MbsAsServer(const struct sockaddr_storage &address, const std::shar
         }
     }
     // The daemon's own copy of what the handler needs: a pointer that lives as long as the daemon does.
-    auto *context = new MbsAsContext{registry, server_header, ingest};
+    auto *context = new MbsAsContext{registry, server_header, ingest, pull};
     /* MHD_USE_ERROR_LOG: without it a refusal to start returns NULL with no reason given. */
-    m_daemon = startMhdDaemon(MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG, handleRequest, context,
-                              reinterpret_cast<const struct sockaddr *>(&address), requestCompleted, nullptr, tls ? &m_tlsPem : nullptr);
+    /* A fetch from the MBSTF takes as long as the MBSTF does, so a server that pulls gives each connection a thread, and closes one that has
+       been idle for a minute. */
+    const unsigned flags = MHD_USE_SELECT_INTERNALLY | MHD_USE_ERROR_LOG | (pull.enabled() ? MHD_USE_THREAD_PER_CONNECTION : 0);
+    m_daemon = startMhdDaemon(flags, handleRequest, context, reinterpret_cast<const struct sockaddr *>(&address), requestCompleted, nullptr,
+                              tls ? &m_tlsPem : nullptr, pull.enabled() ? 60 : 0);
     if (!m_daemon) {
         ogs_error(tls ? "The MBS AS could not start with TLS: its address is in use, or the TLS library refused the certificate or the key"
                       : "The MBS AS could not listen on its configured address");

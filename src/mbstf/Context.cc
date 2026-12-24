@@ -214,6 +214,11 @@ bool Context::parseConfig()
                     Open5GSYamlIter ingest_iter(mbstf_iter);
                     if (ingest_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsIngest");
                     parseMbsAsIngest(ingest_iter);
+                } else if (mbstf_key == "mbsAsPull") {
+                    /* the endpoint of the MBSTF that the MBS AS server fetches the objects it does not hold from (pull-based ingest at MBS-12); see MbsAsPull.hh */
+                    Open5GSYamlIter pull_iter(mbstf_iter);
+                    if (pull_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull");
+                    parseMbsAsPull(pull_iter);
                 } else if (mbstf_key == "broadcastRepair") {
                     /* the redirection of repair requests to a broadcast/multicast repair session; see RepairRedirect.hh */
                     Open5GSYamlIter repair_iter(mbstf_iter);
@@ -359,6 +364,9 @@ bool Context::parseConfig()
     if (mbsAsIngest.enabled && !mbsAs.address) {
         throw std::out_of_range("mbstf.mbsAsIngest feeds the MBS AS server of the MBSTF, which is started by mbstf.mbsAs");
     }
+    if (mbsAsPull.enabled() && !mbsAs.address) {
+        throw std::out_of_range("mbstf.mbsAsPull is the endpoint that the MBS AS server of the MBSTF fetches from, which is started by mbstf.mbsAs");
+    }
     if (RepairExposure::baseUrl() && !mbsAs.address) {
         throw std::out_of_range("mbstf.repairExposureBaseUrl names the MBS AS server of the MBSTF, which is started by mbstf.mbsAs");
     }
@@ -417,6 +425,67 @@ void Context::parseMbsAsIngest(Open5GSYamlIter &iter)
     if (settings.allowFrom.empty()) throw std::out_of_range("mbstf.mbsAsIngest needs allowFrom: the addresses, or address prefixes, of the clients that may publish");
     settings.enabled = true;
     mbsAsIngest = settings;
+}
+
+/* An endpoint of the MBSTF that the MBS AS fetches from: an http or https URL with a host and no query or fragment, taken without a trailing slash. */
+static std::string pullEndpoint(const std::string &where, const std::string &url)
+{
+    const std::string problem = RepairForwarder::baseUrlProblem(url);
+    if (!problem.empty()) throw std::out_of_range("Bad configuration value at " + where + ": " + problem);
+    std::string endpoint(url);
+    while (!endpoint.empty() && endpoint.back() == '/') endpoint.pop_back();
+    return endpoint;
+}
+
+void Context::parseMbsAsPull(Open5GSYamlIter &iter)
+{
+    MbsAsPull::Settings settings;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (key == "origin") {
+            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.origin");
+            settings.origin = pullEndpoint("mbstf.mbsAsPull.origin", child.value());
+        } else if (key == "timeoutSeconds") {
+            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.timeoutSeconds");
+            const std::string text(child.value());
+            size_t idx = 0;
+            long value = 0;
+            try {
+                value = std::stol(text, &idx);
+            } catch (const std::logic_error &) {
+                throw std::out_of_range("Bad configuration value at mbstf.mbsAsPull.timeoutSeconds");
+            }
+            if (idx != text.size() || value < 1 || value > 3600) throw std::out_of_range("Bad configuration value at mbstf.mbsAsPull.timeoutSeconds (1 to 3600)");
+            settings.timeout = std::chrono::seconds(value);
+        } else if (key == "sessions") {
+            if (child.type() != YAML_SEQUENCE_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.sessions");
+            while (child.next()) {
+                Open5GSYamlIter entry(child);
+                if (entry.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.sessions");
+                std::string id, base_url;
+                while (entry.next()) {
+                    const std::string field(entry.key());
+                    Open5GSYamlIter value(entry);
+                    if (value.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull.sessions." + field);
+                    if (field == "distSessionId") {
+                        id = value.value();
+                    } else if (field == "baseUrl") {
+                        base_url = value.value();
+                    } else {
+                        ogs_warn("Unknown key `mbstf.mbsAsPull.sessions.%s` in configuration", field.c_str());
+                    }
+                }
+                if (id.empty()) throw std::out_of_range("mbstf.mbsAsPull.sessions has an entry with no distSessionId");
+                if (base_url.empty()) throw std::out_of_range("mbstf.mbsAsPull.sessions has an entry with no baseUrl");
+                settings.sessions[id] = pullEndpoint("mbstf.mbsAsPull.sessions.baseUrl", base_url);
+            }
+        } else {
+            ogs_warn("Unknown key `mbstf.mbsAsPull.%s` in configuration", key.c_str());
+        }
+    }
+    if (!settings.enabled()) throw std::out_of_range("mbstf.mbsAsPull needs an origin, or sessions that have a baseUrl");
+    mbsAsPull = settings;
 }
 
 void Context::parseBroadcastRepair(Open5GSYamlIter &iter)
@@ -513,7 +582,7 @@ void Context::startMbsAs()
     const std::string host_name = serverident::localHostName();
     if (host_name.empty()) ogs_warn("The host name of this machine cannot be read, the Server header of the MBS AS carries none");
     const std::string header = serverident::headerValue("MBSAS", host_name, std::format("{}/{}; microhttpd/{}", MBSTF_NAME, MBSTF_VERSION, MHD_get_version()));
-    auto server = std::make_unique<MbsAsServer>(mbsAs.address.value(), registry, header, std::chrono::seconds(60), mbsAs.tls, mbsAsIngest);
+    auto server = std::make_unique<MbsAsServer>(mbsAs.address.value(), registry, header, std::chrono::seconds(60), mbsAs.tls, mbsAsIngest, mbsAsPull);
     if (!server->running()) {
         ogs_error("The MBS AS is not running: the address configured at mbstf.mbsAs could not be used%s. Objects are not kept for repair.",
                   mbsAs.tls.has_value() ? ", or its TLS certificate and key could not (it is not started as cleartext HTTP)" : "");
@@ -545,6 +614,7 @@ void Context::startMbsAs()
         }
     }
     RepairExposure::served(true);
+    if (mbsAsPull.enabled()) ogs_info("MBS AS fetches the objects it does not hold from the MBSTF endpoint of mbstf.mbsAsPull");
     if (mbsAsIngest.enabled) ogs_info("MBS AS takes the objects that an MBSTF publishes to it (PUT or POST) from the clients of mbstf.mbsAsIngest.allowFrom");
     ogs_info("MBS AS listening on port %u (%s); objects are kept %lld s, at most %zu octets per Distribution Session",
              static_cast<unsigned>(m_mbsAsServer->port()), m_mbsAsServer->tlsEnabled() ? "HTTPS" : "HTTP", static_cast<long long>(repairRetention.count()), repairMaxOctetsPerSession);
