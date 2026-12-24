@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "MbsAsServer.hh"
+#include "UpdateResponseRules.hh"
 #include "RepairRegistry.hh"
 
 #include "ogs-sbi.h"
@@ -131,6 +132,9 @@ public:
         std::optional<struct sockaddr_storage> address; /* the first one configured */
         std::optional<std::string> advertise;           /* the address to give the Application Provider, if one is given */
     } packetIngest; /**< mbstf.packetIngest: with a fixed port, one socket serves every unicast packet ingest session */
+    /** The success response to the PATCH of a Distribution Session (mbstf.updateResponse): 200 with the representation, the default, or 204 with no content.
+     *  Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.3.1. */
+    updateresponse::Style updateResponseStyle = updateresponse::Style::REPRESENTATION;
     struct {
         unsigned int distMaxAge;
         unsigned int defaultObjectMaxAge; // Use if not given by push/pull resource Cache-Control.

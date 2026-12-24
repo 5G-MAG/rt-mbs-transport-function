@@ -321,6 +321,13 @@ bool Context::parseConfig()
                     } else {
                         AdmissionControl::maxRequestRate(static_cast<unsigned>(value));
                     }
+                } else if (mbstf_key == "updateResponse") {
+                    /* the success response to the PATCH of a Distribution Session: 200 with the representation, or 204 with no content; see UpdateResponseRules.hh */
+                    Open5GSYamlIter style_iter(mbstf_iter);
+                    if (style_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.updateResponse");
+                    const std::optional<updateresponse::Style> style(updateresponse::parseConfiguration(std::string(style_iter.value())));
+                    if (!style) throw std::out_of_range("Bad configuration value at mbstf.updateResponse, it is 200 or 204");
+                    updateResponseStyle = *style;
                 } else if (mbstf_key == "redirect") {
                     /* the places that requests of the Nmbstf-distsession API are sent to instead of being served; see RedirectControl.hh */
                     Open5GSYamlIter redirect_iter(mbstf_iter);

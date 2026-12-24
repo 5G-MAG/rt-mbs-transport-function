@@ -1569,8 +1569,14 @@ void DistributionSession::_apiSessionPatch(Open5GSSBIStream &stream, Open5GSSBIM
         return;
     }
 
-    CJson rsp_json = distSessionJson();
-    std::string body(rsp_json.serialise());
+    /* The update succeeded: the 204 or the 200 with the representation, as the setting and the Prefer header field of the request say.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.3.1. */
+    const updateresponse::Answer answer(updateresponse::answer(App::self().context()->updateResponseStyle, request.headerValue("Prefer", std::string())));
+    std::string body;
+    if (answer.withContent) {
+        CJson rsp_json = distSessionJson();
+        body = rsp_json.serialise();
+    }
     ogs_debug("Generated JSON: %s", body.c_str());
     std::optional<std::string> rsp_content_type;
     if (!body.empty()) {
@@ -1580,7 +1586,10 @@ void DistributionSession::_apiSessionPatch(Open5GSSBIStream &stream, Open5GSSBIM
                                                                 hash().c_str(), App::self().context()->cacheControl.distMaxAge,
                                                                 std::nullopt, api, app_meta));
     ogs_assert(response);
-    NfServer::populateResponse(response, body, OGS_SBI_HTTP_STATUS_OK);
+    if (answer.preferenceApplied) {
+        ogs_sbi_header_set(response->ogsSBIResponse()->http.headers, "Preference-Applied", answer.preferenceApplied->c_str());
+    }
+    NfServer::populateResponse(response, body, answer.status);
     ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
 }
 

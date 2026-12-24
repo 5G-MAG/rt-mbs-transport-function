@@ -403,6 +403,10 @@ mbstf:
     # that are taken in a second at most (counted in windows of a second): a request over it is answered 429 with the cause NF_SERVICE_CONGESTION_RISK.
     #maxDistributionSessions: 200
     #maxRequestRate: 100
+    # The answer to the update (PATCH) of a Distribution Session that succeeded: 200 with the updated representation (the default), or 204 with no content.
+    # The specification gives both outcomes and no condition for either (TS 29.581 clause 5.2.2.3.1). A consumer can ask for the other in a request with the
+    # Prefer header field (RFC 7240): return=minimal for the 204, return=representation for the 200; the answer then has Preference-Applied.
+    #updateResponse: 200
     # Requests that the MBSTF answers with a redirection to another MBSTF service instance (307 Temporary Redirect, or 308 Permanent Redirect with
     # permanent: true), with the same request URI at the target as the Location, the 3gpp-Sbi-Target-Nf-Id header that names nfInstanceId, which every target has
     # (nfServiceInstanceId, when given, follows it in the header), and a RedirectResponse as the content (TS 29.581 clauses 5.2.2 and 6.1.10). The specification

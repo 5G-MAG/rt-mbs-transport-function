@@ -292,3 +292,8 @@ test('test_mbsasd_standalone',
 test('test_repair_broadcast_redirect',
     executable('testRepairBroadcastRedirect', 'test_5d9ff15cc40a_255676dc688c_8da9040ce5ba_ad3f7658010b_repair_broadcast_redirect.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Nmbstf-distsession: the success response to a PATCH is 200 with the representation or 204 with no content, as the operator sets (mbstf.updateResponse), and the Location of a created Distribution Session is the URI of the API, see the test's own file comment.
+test('test_distsession_update_response_and_location',
+    executable('testDistSessionUpdateResponseAndLocation', 'test_d61d0c96f7e3_fca1d7ab2cd4_distsession_update_response_and_location.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
