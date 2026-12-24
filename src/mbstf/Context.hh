@@ -257,6 +257,7 @@ private:
     std::unique_ptr<MbsAsServer> m_mbsAsServer; /* destroyed before the Distribution Sessions, which only stops serving; the registry outlives it */
     void parseCacheControl(Open5GSYamlIter &iter);
     void parseRedirect(Open5GSYamlIter &iter);
+    void parseBroadcastRepair(Open5GSYamlIter &iter);
     void parseManifestHandlerGlobals(const std::string &pc_key, Open5GSYamlIter &iter);
     void parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter);
     int checkForAddr(ogs_socknode_t *node);

@@ -33,6 +33,7 @@
 
 #include "common.hh"
 #include "Curl.hh"
+#include "HttpUrl.hh"
 #include "RepairObjectStore.hh"
 
 MBSTF_NAMESPACE_START
@@ -73,33 +74,7 @@ public:
 
     /** What is wrong with \p url as an MBS AS ingest base URL, or an empty string when it is usable: an absolute http or https URL with a host, and
      * no query or fragment (the path of an object is appended to it). */
-    static std::string baseUrlProblem(const std::string &url)
-    {
-        CURLU *parsed = curl_url();
-        if (!parsed) return "the URL could not be examined";
-        std::string problem;
-        if (curl_url_set(parsed, CURLUPART_URL, url.c_str(), 0) != CURLUE_OK) {
-            problem = "it is not an absolute URL";
-        } else {
-            char *part = nullptr;
-            if (curl_url_get(parsed, CURLUPART_SCHEME, &part, 0) != CURLUE_OK || !part ||
-                (std::string(part) != "http" && std::string(part) != "https")) {
-                problem = "its scheme is not http or https";
-            }
-            curl_free(part);
-            part = nullptr;
-            if (problem.empty() && (curl_url_get(parsed, CURLUPART_HOST, &part, 0) != CURLUE_OK || !part || !*part)) problem = "it has no host";
-            curl_free(part);
-            part = nullptr;
-            if (problem.empty() && curl_url_get(parsed, CURLUPART_QUERY, &part, 0) == CURLUE_OK && part) problem = "it has a query";
-            curl_free(part);
-            part = nullptr;
-            if (problem.empty() && curl_url_get(parsed, CURLUPART_FRAGMENT, &part, 0) == CURLUE_OK && part) problem = "it has a fragment";
-            curl_free(part);
-        }
-        curl_url_cleanup(parsed);
-        return problem;
-    }
+    static std::string baseUrlProblem(const std::string &url) { return httpUrlProblem(url, true); }
 
     /** Queues the publication of \p object at \p path to the ingest base URL \p base_url, unless this version of it was queued before.
      * Returns whether it was queued. */

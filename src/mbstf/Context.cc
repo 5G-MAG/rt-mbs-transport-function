@@ -36,7 +36,9 @@
 #include "AdmissionControl.hh"
 #include "RedirectControl.hh"
 #include "RepairExposure.hh"
+#include "HttpUrl.hh"
 #include "RepairForwarder.hh"
+#include "RepairRedirect.hh"
 #include "App.hh"
 #include "Controller.hh"
 #include "DistributionSession.hh"
@@ -51,6 +53,7 @@
 #include "openapi/model/DistSessionState.h"
 
 #include <fstream>
+#include <sstream>
 
 #include "Context.hh"
 #include "Curl.hh"
@@ -206,6 +209,11 @@ bool Context::parseConfig()
                     const std::string problem = RepairForwarder::baseUrlProblem(exposure);
                     if (!problem.empty()) throw std::out_of_range("Bad configuration value at mbstf.repairExposureBaseUrl: " + problem);
                     RepairExposure::baseUrl(exposure);
+                } else if (mbstf_key == "broadcastRepair") {
+                    /* the redirection of repair requests to a broadcast/multicast repair session; see RepairRedirect.hh */
+                    Open5GSYamlIter repair_iter(mbstf_iter);
+                    if (repair_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair");
+                    parseBroadcastRepair(repair_iter);
                 } else if (mbstf_key == "repairMaxOctetsPerSession") {
                     Open5GSYamlIter octets_iter(mbstf_iter);
                     if (octets_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairMaxOctetsPerSession");
@@ -348,6 +356,98 @@ bool Context::parseConfig()
     }
 
     return true;
+}
+
+/* One repair session of mbstf.broadcastRepair: the URI of its Session Description, which has to be a URL, and the file that holds the Session Description
+ * when it is given. */
+static RepairRedirect::Target repairTarget(const std::string &where, const std::string &uri, const std::optional<std::string> &file)
+{
+    RepairRedirect::Target target;
+    target.uri = uri;
+    if (!uri.empty()) {
+        const std::string problem = httpUrlProblem(uri, false);
+        if (!problem.empty()) throw std::out_of_range("Bad configuration value at " + where + ".sessionDescriptionUri: " + problem);
+    }
+    if (file) {
+        std::ifstream in(*file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        if (!in || text.str().empty()) throw std::out_of_range("Bad configuration value at " + where + ".sessionDescriptionFile: the file cannot be read or is empty");
+        target.sessionDescription = text.str();
+    }
+    return target;
+}
+
+void Context::parseBroadcastRepair(Open5GSYamlIter &iter)
+{
+    RepairRedirect::Settings settings;
+    std::string default_uri;
+    std::optional<std::string> default_file;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (key == "requests" || key == "windowSeconds") {
+            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair." + key);
+            const std::string text(child.value());
+            size_t idx = 0;
+            long value = 0;
+            try {
+                value = std::stol(text, &idx);
+            } catch (const std::logic_error &) {
+                throw std::out_of_range("Bad configuration value at mbstf.broadcastRepair." + key);
+            }
+            if (idx != text.size() || value < 1) throw std::out_of_range("Bad configuration value at mbstf.broadcastRepair." + key);
+            if (key == "requests") {
+                settings.requests = static_cast<unsigned>(value);
+            } else {
+                settings.window = std::chrono::seconds(value);
+            }
+        } else if (key == "sessionDescriptionUri" || key == "sessionDescriptionFile") {
+            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair." + key);
+            if (key == "sessionDescriptionUri") {
+                default_uri = child.value();
+            } else {
+                default_file = std::string(child.value());
+            }
+        } else if (key == "sessions") {
+            if (child.type() != YAML_SEQUENCE_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair.sessions");
+            while (child.next()) {
+                Open5GSYamlIter entry(child);
+                if (entry.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair.sessions");
+                std::string id, uri;
+                std::optional<std::string> file;
+                while (entry.next()) {
+                    const std::string field(entry.key());
+                    Open5GSYamlIter value(entry);
+                    if (value.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair.sessions." + field);
+                    if (field == "distSessionId") {
+                        id = value.value();
+                    } else if (field == "sessionDescriptionUri") {
+                        uri = value.value();
+                    } else if (field == "sessionDescriptionFile") {
+                        file = std::string(value.value());
+                    } else {
+                        ogs_warn("Unknown key `mbstf.broadcastRepair.sessions.%s` in configuration", field.c_str());
+                    }
+                }
+                if (id.empty()) throw std::out_of_range("mbstf.broadcastRepair.sessions has an entry with no distSessionId");
+                if (uri.empty()) throw std::out_of_range("mbstf.broadcastRepair.sessions has an entry with no sessionDescriptionUri");
+                settings.sessionTargets[id] = repairTarget("mbstf.broadcastRepair.sessions", uri, file);
+            }
+        } else {
+            ogs_warn("Unknown key `mbstf.broadcastRepair.%s` in configuration", key.c_str());
+        }
+    }
+    if (settings.requests == 0) throw std::out_of_range("mbstf.broadcastRepair needs requests");
+    if (!default_uri.empty()) {
+        settings.defaultTarget = repairTarget("mbstf.broadcastRepair", default_uri, default_file);
+    } else if (default_file) {
+        throw std::out_of_range("mbstf.broadcastRepair.sessionDescriptionFile needs sessionDescriptionUri");
+    }
+    if (!settings.defaultTarget && settings.sessionTargets.empty()) {
+        throw std::out_of_range("mbstf.broadcastRepair needs sessionDescriptionUri, or sessions that have one");
+    }
+    RepairRedirect::configure(settings);
 }
 
 void Context::checkTlsSettings() const

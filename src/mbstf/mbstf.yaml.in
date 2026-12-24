@@ -334,6 +334,22 @@ mbstf:
     # objRepairExpBaseUrl, followed by the Distribution Session id, in the answer to the create request of an object Distribution Session that
     # carries no objRepairIngestBaseUrl (the two are mutually exclusive). Not set: no exposure base URL is assigned.
     #repairExposureBaseUrl: http://mbstf.example.org:8889
+    # Redirection of object repair to a broadcast/multicast repair session (TS 26.346 clauses 9.3.7.1 and 9.3.7.3). How a repair server decides to do
+    # it is left open by the specification, so nothing is redirected unless this block is present. requests repair requests (GET) for objects of one
+    # Distribution Session within windowSeconds (default 60) make the MBS AS answer the requests that follow, for windowSeconds, with 302 and the
+    # Location of the Session Description of the repair session: sessionDescriptionUri, that of the session that delivered the objects (the
+    # recommended choice) or of a repair session that you announce. sessions gives a Distribution Session a different repair session of its own. The
+    # Session Description itself is the body of the answer when sessionDescriptionFile names the file that holds it (as announced; the MBSTF does not
+    # write one: the service type and the TMGI are the MBSF's). The MBSTF does not send an object again by itself, so the session that is named has
+    # to carry the repair (a repeat of the delivery that is scheduled, or a session that you feed). Needs mbsAs.
+    #broadcastRepair:
+    #  requests: 20
+    #  windowSeconds: 60
+    #  sessionDescriptionUri: https://mbs.example.org/sd/service-1.sdp
+    #  sessionDescriptionFile: /etc/open5gs/mbstf/service-1.sdp
+    #  sessions:
+    #    - distSessionId: 3e3dc3fb-0677-42a3-86c6-bc44e3544b02
+    #      sessionDescriptionUri: https://mbs.example.org/sd/repair-2.sdp
     # The MBS AS also hosts the time service of TS 26.502 clause 4.2.7, so that an MBS Client without NR SIB9 can synchronise its clock: a GET of
     # {base URL}/time answers the current UTC date and time as an xs:dateTime (the scheme urn:mpeg:dash:utc:http-xsdate:2014 of TS 26.517 clause C.3,
     # endpoint "http://{address}:{port}/time"). The time is that of the clock of the host. The clause requires the timing source of the MBS AS to be

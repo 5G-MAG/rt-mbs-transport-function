@@ -32,6 +32,7 @@
 #include "MbsAsResponse.hh"
 #include "MbsAsServer.hh"
 #include "MbsAsTimeService.hh"
+#include "RepairRedirect.hh"
 
 MBSTF_NAMESPACE_START
 
@@ -122,6 +123,12 @@ static MHD_Result handleRequest(void *cls, struct MHD_Connection *connection, co
         mbsas::Reply reply;
         reply.status = 404;
         return answer(reply);
+    }
+
+    /* Many requests for the objects of a session may be better served by the broadcast/multicast repair session.
+       Basis: 3GPP TS 26.346 V19.3.0, clause 9.3.7.3. */
+    if (const auto redirect = RepairRedirect::decide(session_id, http_method == "GET", std::chrono::steady_clock::now())) {
+        return answer(mbsas::redirectToRepairSession(redirect->uri, redirect->sessionDescription));
     }
 
     mbsas::Conditions conditions;
