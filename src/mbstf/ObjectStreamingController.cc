@@ -185,6 +185,15 @@ void ObjectStreamingController::sendToPackager(const std::shared_ptr<ObjectStore
     }
 }
 
+bool ObjectStreamingController::sendInBandObject(const std::shared_ptr<ObjectStore::Object> &object)
+{
+    /* Undated: the object has no availability start time to be ordered by, so it goes ahead of the dated segments. */
+    auto packager = getObjectListPackager();
+    if (!packager) return false;
+    packager->add(ObjectListPackager::PackageItem(object));
+    return true;
+}
+
 const std::optional<std::string> &ObjectStreamingController::getObjectDistributionBaseUrl() const {
     return distributionSession().objectDistributionBaseUrl();
 }

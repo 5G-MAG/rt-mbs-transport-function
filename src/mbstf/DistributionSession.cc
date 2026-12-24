@@ -50,8 +50,10 @@
 #include "MBSTFNetworkFunction.hh"
 #include "ModelParamsException.hh"
 #include "NfServer.hh"
+#include "ObjectController.hh"
 #include "ObjectIngester.hh"
 #include "ObjectPackager.hh"
+#include "ObjectStore.hh"
 #include "Open5GSEvent.hh"
 #include "Open5GSSBIMessage.hh"
 #include "Open5GSSBIRequest.hh"
@@ -464,6 +466,16 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                                                                         std::nullopt, std::nullopt, std::nullopt,
                                                                         OGS_SBI_HTTP_METHOD_POST ", " OGS_SBI_HTTP_METHOD_OPTIONS));
                                         }
+                                    }
+                                } else if (subresource == "in-band-metadata") {
+                                    /* is .../dist-sessions/{distSessionRef}/in-band-metadata */
+                                    if (method == OGS_SBI_HTTP_METHOD_POST) {
+                                        dist_session->_apiInBandMetadataCreate(stream, message, request, api, app_meta);
+                                    } else {
+                                        std::string err = std::format("Distribution Session [{}] in-band-metadata: method [{}] not allowed for this resource", dist_session_id, method);
+                                        ogs_error("%s", err.c_str());
+                                        ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_METHOD_NOT_ALLOWED, 3, message, app_meta, api, std::nullopt, err,
+                                                                    std::nullopt, std::nullopt, std::nullopt, OGS_SBI_HTTP_METHOD_POST));
                                     }
                                 } else {
                                     /* is .../dist-sessions/{distSessionRef}/??? */
@@ -1723,6 +1735,44 @@ void DistributionSession::_apiSubscriptionCreate(Open5GSSBIStream &stream, Open5
                                                                         std::nullopt, api, app_meta));
     ogs_assert(response);
     NfServer::populateResponse(response, rsp_body, OGS_SBI_HTTP_STATUS_CREATED);
+    ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
+}
+
+void DistributionSession::_apiInBandMetadataCreate(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
+                                const std::optional<NfServer::InterfaceMetadata> &api,
+                                const NfServer::AppMetadata &app_meta)
+{
+    /* A new version of the Session Description, or of the ADPD, is sent as a file of the FLUTE session, in-band of the download session.
+       Basis: 3GPP TS 26.346 V19.3.0, clause 9.3.7.3. */
+    if (NfServer::refuseUnsupportedContentCoding(request, stream, 3, message, app_meta, api)) return;
+    const std::string media_type(request.headerValue(OGS_SBI_CONTENT_TYPE, std::string()));
+    const std::string location(request.headerValue("Content-Location", std::string()));
+    if (media_type.empty() || location.empty() || request.contentLength() == 0 || !request.content()) {
+        static const char *err = "A metadata unit needs its Content-Type (the media type of the file), its Content-Location (the URL that identifies the file in the FLUTE session) and its content";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, ProblemCause::INVALID_MSG_FORMAT, 3, message, app_meta, api, "Bad Request", err));
+        return;
+    }
+    if (request_too_large(request, stream, 3, message, app_meta, api)) return;
+
+    ObjectController *object_controller = dynamic_cast<ObjectController*>(controller().get());
+    std::shared_ptr<ObjectStore::Object> object;
+    if (object_controller) {
+        const std::string content(request.content(), request.contentLength());
+        object = std::make_shared<ObjectStore::Object>(ObjectStore::ObjectData(content.begin(), content.end()),
+                                                       ObjectStore::Metadata("in-band:" + location, media_type, location, location, location, std::chrono::system_clock::now()));
+    }
+    if (!object_controller || !object_controller->sendInBandObject(object)) {
+        std::string err = std::format("Distribution Session [{}] has no FLUTE session to send a metadata unit in: it is not ACTIVE, or its distribution method or operating mode sends none outside its object list", distributionSessionId());
+        ogs_error("%s", err.c_str());
+        ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_CONFLICT, 3, message, app_meta, api, "Conflict", err));
+        return;
+    }
+    ogs_info("Sent the metadata unit [%s] of type [%s] in-band of Distribution Session [%s]", location.c_str(), media_type.c_str(), distributionSessionId().c_str());
+
+    std::shared_ptr<Open5GSSBIResponse> response(NfServer::newResponse(std::nullopt, std::nullopt, std::nullopt, std::nullopt, 0, std::nullopt, api, app_meta));
+    ogs_assert(response);
+    NfServer::populateResponse(response, "", OGS_SBI_HTTP_STATUS_NO_CONTENT);
     ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
 }
 

@@ -55,6 +55,7 @@ public:
                 return os.str();
     }
     virtual std::string nextObjectId();
+    virtual bool sendInBandObject(const std::shared_ptr<ObjectStore::Object> &object) override;
 
     virtual void reconfigurePushObjectIngester();
     virtual void reconfigurePullObjectIngesters();

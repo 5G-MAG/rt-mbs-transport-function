@@ -75,6 +75,9 @@ protected:
     virtual bool checkObjectActiveInManifest(const std::shared_ptr<ObjectStore::Object> &object) override;
     virtual void finishRequestInManifestHandler(const std::shared_ptr<ObjectStore::Object> &object) override;
     virtual void sendToPackager(const std::shared_ptr<ObjectStore::Object> &object);
+public:
+    virtual bool sendInBandObject(const std::shared_ptr<ObjectStore::Object> &object) override;
+protected:
 
 private:
 };

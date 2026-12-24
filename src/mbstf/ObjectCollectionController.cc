@@ -179,6 +179,15 @@ void ObjectCollectionController::sendToPackager(const std::shared_ptr<ObjectStor
     }
 }
 
+bool ObjectCollectionController::sendInBandObject(const std::shared_ptr<ObjectStore::Object> &object)
+{
+    /* Not counted among the queued objects of the manifest, which the completion of the collection waits for. */
+    auto packager = getObjectListPackager();
+    if (!packager) return false;
+    packager->add(ObjectListPackager::PackageItem(object));
+    return true;
+}
+
 const std::optional<std::string> &ObjectCollectionController::getObjectDistributionBaseUrl() const {
     return distributionSession().objectDistributionBaseUrl();
 }

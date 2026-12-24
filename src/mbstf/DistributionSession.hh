@@ -232,6 +232,12 @@ private:
     void _apiSubscriptionCreate(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                 const std::optional<NfServer::InterfaceMetadata> &api,
                                 const NfServer::AppMetadata &app_meta);
+    /** POST .../dist-sessions/{distSessionRef}/in-band-metadata: the carrier of a metadata unit (an updated Session Description, an updated Associated Delivery
+     *  Procedure Description) that the MBSTF sends as a file in the FLUTE session of the Distribution Session. The Content-Type of the request is the media type of
+     *  the file, its Content-Location the URL that identifies the file in the FLUTE session, and its content the file. */
+    void _apiInBandMetadataCreate(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
+                                  const std::optional<NfServer::InterfaceMetadata> &api,
+                                  const NfServer::AppMetadata &app_meta);
     void _apiSubscriptionDelete(const DistributionSessionSubscription &dist_sess_subsc,
                                 Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                 const std::optional<NfServer::InterfaceMetadata> &api,

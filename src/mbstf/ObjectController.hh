@@ -85,6 +85,13 @@ public:
 
     virtual std::string nextObjectId();
 
+    /** Sends an object in the FLUTE session of the Distribution Session, in-band with the objects that the session distributes and apart from its object list or
+     *  manifest: the carrier of the metadata units that TS 26.346 has sent in-band (an updated Session Description, an updated Associated Delivery Procedure
+     *  Description). The object is not kept in the object store. A newer version of the same Content-Location is sent as a new transmission object.
+     *  Basis: 3GPP TS 26.346 V19.3.0, clause 9.3.7.3.
+     *  @return false when this controller has no FLUTE transmitter running (the session is not ACTIVE) or its operating mode has none for such an object. */
+    virtual bool sendInBandObject(const std::shared_ptr<ObjectStore::Object> &object) { (void)object; return false; }
+
     const std::optional<std::string> &getObjectDistributionBaseUrl() const;
 
     virtual void reconfigure() {
