@@ -33,6 +33,7 @@
 #include "MikeyMtkMessage.hh"
 #include "ObjectProtectionRules.hh"
 #include "ObjectStore.hh"
+#include "Srtp.hh"
 #include "common.hh"
 
 MBSTF_NAMESPACE_START
@@ -63,6 +64,13 @@ struct Form {
 inline std::shared_ptr<const LibFlute::MbmsDownloadProtection> &protection()
 {
     static std::shared_ptr<const LibFlute::MbmsDownloadProtection> instance;
+    return instance;
+}
+
+/** The sender of SRTP for the streaming data of the Packet Distribution Sessions, none when there is no master salt. */
+inline std::shared_ptr<srtp::Sender> &srtpSender()
+{
+    static std::shared_ptr<srtp::Sender> instance;
     return instance;
 }
 
@@ -97,11 +105,14 @@ inline std::optional<mikeymtk::Bytes> mtkMessage(bool streaming)
 inline void configure(const std::shared_ptr<const LibFlute::MbmsDownloadProtection> &protect)
 {
     protection() = protect;
-    if (!protect) made().reset();
+    if (!protect) {
+        srtpSender().reset();
+        made().reset();
+    }
 }
 
 /** Protect as the settings of mbstf.objectProtection say: the MTK is the operator's, or made here (a random MTK, with a random CSB ID when none was given and a random salt when none was
- * given) and put in a MIKEY message under the MSK; the master salt is for the MIKEY message of a streaming service.
+ * given) and put in a MIKEY message under the MSK; the master salt, with the MTK, is for SRTP.
  *  Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
 inline void configure(Settings settings)
 {
@@ -120,6 +131,19 @@ inline void configure(Settings settings)
     }
     const auto protect = std::make_shared<const LibFlute::MbmsDownloadProtection>(settings.mtk);
     protection() = protect;
+    srtpSender().reset();
+    if (!settings.salt.empty()) {
+        Bytes mki(6);
+        mki[0] = static_cast<uint8_t>(settings.mtk.msk_id >> 24);
+        mki[1] = static_cast<uint8_t>(settings.mtk.msk_id >> 16);
+        mki[2] = static_cast<uint8_t>(settings.mtk.msk_id >> 8);
+        mki[3] = static_cast<uint8_t>(settings.mtk.msk_id);
+        mki[4] = static_cast<uint8_t>(settings.mtk.mtk_id >> 8);
+        mki[5] = static_cast<uint8_t>(settings.mtk.mtk_id);
+        srtp::Policy policy;
+        policy.rocRate = settings.rocRate;
+        srtpSender() = std::make_shared<srtp::Sender>(settings.mtk.key, settings.salt, mki, policy);
+    }
     made().reset();
     if (!settings.mtkGiven) {
         Made m;

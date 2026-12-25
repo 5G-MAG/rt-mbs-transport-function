@@ -130,6 +130,12 @@ int main()
         const auto with_salt = objectprotection::parse(v, problem);
         check(with_salt && with_salt->saltGiven && with_salt->salt.size() == 14, "a salt of 14 octets is taken (the master salt of SRTP)");
         v = good(); v["salt"] = "8081828384858687"; check(refused(v, "salt"), "a salt of 8 octets is refused");
+        v = good(); v["srtpRocRate"] = "4";
+        const auto with_rate = objectprotection::parse(v, problem);
+        check(with_rate && with_rate->rocRate == 4, "srtpRocRate is the R of RFC 4771");
+        check(objectprotection::parse(good(), problem)->rocRate == 1, "and is 1 when not given");
+        v = good(); v["srtpRocRate"] = "0"; check(refused(v, "srtpRocRate"), "an R of 0 is refused");
+        v = good(); v["srtpRocRate"] = "65536"; check(refused(v, "srtpRocRate"), "an R above 65535 is refused");
         v = good(); v["keyIssuerUrl"] = "https://mbssf.example/keys";
         const auto with_issuer = objectprotection::parse(v, problem);
         check(with_issuer && with_issuer->mtk.key_issuer_url == "https://mbssf.example/keys", "a key issuer URL is taken as it was given");

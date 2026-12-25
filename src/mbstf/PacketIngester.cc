@@ -39,6 +39,7 @@
 #include "common.hh"
 #include "App.hh"
 #include "Context.hh"
+#include "ObjectProtection.hh"
 #include "Packet.hh"
 #include "PacketProcessing.hh"
 #include "ThreadedWorker.hh"
@@ -411,6 +412,17 @@ void PacketIngester::onFirstPacket(std::function<void()> callback)
 
 void PacketIngester::handOn(Packet &packet)
 {
+    /* The RTP and RTCP packets of a streaming service are protected with SRTP and SRTCP under the MTK, before any FEC is applied to them (which goes beneath SRTP). A packet that is neither is sent as it is.
+       Basis: 3GPP TS 33.246 V19.0.0, clause 6.6.2.1. */
+    if (const auto sender = objectprotection::srtpSender()) {
+        if (!m_encapsulatedPackets) {
+            const Packet::DataView payload(packet.payload());
+            if (auto octets = sender->protect(payload.data(), payload.size())) packet = packet.withPayload(octets->data(), octets->size());
+        } else {
+            static std::once_flag warned;
+            std::call_once(warned, [] { ogs_warn("The packets of a session that takes IP packets are sent as they are, SRTP is applied to the UDP datagrams that the MBSTF re-encapsulates"); });
+        }
+    }
     sendPacket(packet);
     const std::shared_ptr<FirstPacketHook> hook = m_firstPacket;
     if (!hook) return;

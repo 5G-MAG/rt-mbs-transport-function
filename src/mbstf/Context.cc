@@ -462,8 +462,9 @@ void Context::parseObjectProtection(Open5GSYamlIter &iter)
     const auto settings = objectprotection::parse(values, problem);
     if (!settings) throw std::out_of_range("Bad configuration at " + problem);
     objectprotection::configure(*settings);
-    ogs_info("The objects of the Distribution Sessions are protected with the %s of KeyID %s", settings->mtkGiven ? "MTK" : "MTK that the MBSTF made",
-             LibFlute::MbmsDownloadProtection::key_id(settings->mtk).c_str());
+    ogs_info("The objects of the Distribution Sessions are protected with the %s of KeyID %s%s", settings->mtkGiven ? "MTK" : "MTK that the MBSTF made",
+             LibFlute::MbmsDownloadProtection::key_id(settings->mtk).c_str(),
+             objectprotection::srtpSender() ? ", and the streaming data of the Packet Distribution Sessions with SRTP" : ", the streaming data is not protected for want of a salt");
 }
 
 void Context::parsePacketFec(Open5GSYamlIter &iter)

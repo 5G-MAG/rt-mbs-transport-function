@@ -43,7 +43,8 @@ MBSTF_NAMESPACE_START
  *   mtk          the MTK, 16 octets in hexadecimal, or
  *   msk          the MSK, 16 octets in hexadecimal: the MBSTF then generates the MTK itself (and the CSB ID, when csbId is not given, and the salt, when salt is not given) and makes the
  *                MIKEY message that carries the MTK under this MSK, which the MBSF reads from the in-band carrier (TS 33.501 clause W.4.1.2)
- *   salt         the master salt that comes with the MTK for a streaming service, 14 octets in hexadecimal (the key data of its MIKEY message is a TEK with this salt)
+ *   salt         the master salt of SRTP, 14 octets in hexadecimal: with it the streaming data of a Packet Distribution Session is protected with SRTP (the MTK is the master key)
+ *   srtpRocRate  the R of the RFC 4771 integrity transform of SRTP, 1 to 65535, 1 by default
  *   csbId        the CSB ID of the common header of the MIKEY message that delivers the MTK, 0 to 4294967295 (a 0x prefix makes it hexadecimal)
  *   mikeyRand    the MIKEY-RAND that was sent with the MSK, at least 16 octets in hexadecimal
  *   keyIssuerUrl optional: the URL that a UE asks for the keys of this MTK, the KeyIssuerURL of the OMABCASTKeyInfoBox ('obki') of the DCFs (OMA-TS-DRM_XBS-V1_0-20090212-A clause 13.1.1)
@@ -96,6 +97,7 @@ struct Settings {
     bool csbIdGiven = false;
     std::vector<uint8_t> salt;                   ///< the master salt of SRTP (14 octets), none when SRTP is not applied
     bool saltGiven = false;
+    uint16_t rocRate = 1;                        ///< R of RFC 4771
 };
 
 /** The MTK that the keys of mbstf.objectProtection name, with what goes with it, or nothing with the reason in \p problem.
@@ -189,6 +191,11 @@ inline std::optional<Settings> parse(const std::map<std::string, std::string> &v
         settings.salt = *salt;
         settings.saltGiven = true;
     }
+    if (values.count("srtpRocRate")) {
+        const auto rate = numberOf("srtpRocRate", 1, 65535);
+        if (!rate) return std::nullopt;
+        settings.rocRate = static_cast<uint16_t>(*rate);
+    }
     const auto rand = hexOf("mikeyRand", 16, 4096);
     if (!rand) return std::nullopt;
     mtk.rand = *rand;
@@ -200,7 +207,7 @@ inline std::optional<Settings> parse(const std::map<std::string, std::string> &v
         mtk.key_issuer_url = issuer->second;
     }
     for (const auto &entry : values) {
-        static const char *const known[] = {"keyDomainId", "mskId", "mtkId", "mtk", "msk", "salt", "csbId", "mikeyRand", "keyIssuerUrl"};
+        static const char *const known[] = {"keyDomainId", "mskId", "mtkId", "mtk", "msk", "salt", "srtpRocRate", "csbId", "mikeyRand", "keyIssuerUrl"};
         bool is_known = false;
         for (const char *name : known) is_known = is_known || entry.first == name;
         if (!is_known) {

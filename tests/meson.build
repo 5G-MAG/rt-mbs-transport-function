@@ -358,11 +358,17 @@ test('test_repair_of_protected_object',
     executable('testRepairOfProtectedObject', 'test_07e4c5643a83_repair_of_protected_object.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl', required: true)])
    ,verbose: true, timeout: 60, protocol: 'exitcode')
 
-# The MBSTF makes the MTK and the MIKEY message that carries it, which the MBSF reads from the in-band carrier (TS 33.501 clause W.4.1.2),
-# see the tests' own file comments.
+# The MBSTF makes the MTK and the MIKEY message that carries it, which the MBSF reads from the in-band carrier (TS 33.501 clause W.4.1.2), and the streaming data of a Packet Distribution
+# Session is protected with SRTP and SRTCP under the MTK (TS 33.246 clause 6.6.2), see the tests' own file comments.
 test('test_mikey_mtk_message',
     executable('testMikeyMtkMessage', 'test_07e4c5643a83_mikey_mtk_message.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl', required: true)])
     ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_srtp',
+    executable('testSrtp', 'test_07e4c5643a83_srtp.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl', required: true)])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_srtp_daemon',
+    executable('testSrtpDaemon', 'test_07e4c5643a83_srtp_daemon.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
 test('test_mtk_generation',
     executable('testMtkGeneration', 'test_07e4c5643a83_mtk_generation.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
