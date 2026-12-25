@@ -43,7 +43,7 @@ MBSTF_NAMESPACE_START
  *   mtk          the MTK, 16 octets in hexadecimal
  *   csbId        the CSB ID of the common header of the MIKEY message that delivers the MTK, 0 to 4294967295 (a 0x prefix makes it hexadecimal)
  *   mikeyRand    the MIKEY-RAND that was sent with the MSK, at least 16 octets in hexadecimal
- *   keyInfoBox   optional: the OMABCASTKeyInfoBox ('obki') for the extended headers of the DCF, as the octets of a box in hexadecimal
+ *   keyIssuerUrl optional: the URL that a UE asks for the keys of this MTK, the KeyIssuerURL of the OMABCASTKeyInfoBox ('obki') of the DCFs (OMA-TS-DRM_XBS-V1_0-20090212-A clause 13.1.1)
  */
 namespace objectprotection {
 
@@ -69,22 +69,25 @@ inline std::optional<std::vector<uint8_t>> parseHex(const std::string &text)
     return octets;
 }
 
-/** Whether the octets are a series of ISO boxes (a 32 bit size of at least 8, a type, the content) that ends where the octets end. */
-inline bool areBoxes(const std::vector<uint8_t> &octets)
+/** Whether a KeyIssuerURL is one: an absolute URL of printable ASCII with no blank, 65535 octets at most (the 16 bit length of the box). */
+inline bool isUrl(const std::string &text)
 {
-    size_t at = 0;
-    while (at < octets.size()) {
-        if (octets.size() - at < 8) return false;
-        const uint64_t size = (uint64_t(octets[at]) << 24) | (uint64_t(octets[at + 1]) << 16) | (uint64_t(octets[at + 2]) << 8) | uint64_t(octets[at + 3]);
-        if (size < 8 || size > octets.size() - at) return false;
-        at += static_cast<size_t>(size);
+    if (text.empty() || text.size() > 65535) return false;
+    size_t colon = text.find("://");
+    if (colon == std::string::npos || colon == 0 || colon + 3 >= text.size()) return false;
+    for (size_t i = 0; i < colon; i++) {
+        const char c = text[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')))) return false;
     }
-    return !octets.empty();
+    for (const char c : text) {
+        if (c <= 0x20 || c >= 0x7f) return false;
+    }
+    return true;
 }
 
 /** The MTK that the keys of mbstf.objectProtection name, or nothing with the reason in \p problem.
  *  Basis: 3GPP TS 33.246 V19.0.0, clause 6.3.2.1. */
-inline std::optional<LibFlute::MbmsDownloadProtection::Mtk> parse(const std::map<std::string, std::string> &values, std::vector<uint8_t> &key_info_box, std::string &problem)
+inline std::optional<LibFlute::MbmsDownloadProtection::Mtk> parse(const std::map<std::string, std::string> &values, std::string &problem)
 {
     auto need = [&](const char *name) -> const std::string * {
         const auto found = values.find(name);
@@ -153,17 +156,15 @@ inline std::optional<LibFlute::MbmsDownloadProtection::Mtk> parse(const std::map
     const auto rand = hexOf("mikeyRand", 16, 4096);
     if (!rand) return std::nullopt;
     mtk.rand = *rand;
-    key_info_box.clear();
-    if (const auto box = values.find("keyInfoBox"); box != values.end()) {
-        const auto octets = parseHex(box->second);
-        if (!octets || !areBoxes(*octets)) {
-            problem = "mbstf.objectProtection.keyInfoBox is the octets of a box in hexadecimal";
+    if (const auto issuer = values.find("keyIssuerUrl"); issuer != values.end()) {
+        if (!isUrl(issuer->second)) {
+            problem = "mbstf.objectProtection.keyIssuerUrl is an absolute URL";
             return std::nullopt;
         }
-        key_info_box = *octets;
+        mtk.key_issuer_url = issuer->second;
     }
     for (const auto &entry : values) {
-        static const char *const known[] = {"keyDomainId", "mskId", "mtkId", "mtk", "csbId", "mikeyRand", "keyInfoBox"};
+        static const char *const known[] = {"keyDomainId", "mskId", "mtkId", "mtk", "csbId", "mikeyRand", "keyIssuerUrl"};
         bool is_known = false;
         for (const char *name : known) is_known = is_known || entry.first == name;
         if (!is_known) {

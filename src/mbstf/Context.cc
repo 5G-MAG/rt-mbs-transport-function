@@ -458,11 +458,10 @@ void Context::parseObjectProtection(Open5GSYamlIter &iter)
         if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.objectProtection." + key);
         values[key] = child.value() ? child.value() : "";
     }
-    std::vector<uint8_t> key_info_box;
     std::string problem;
-    const auto mtk = objectprotection::parse(values, key_info_box, problem);
+    const auto mtk = objectprotection::parse(values, problem);
     if (!mtk) throw std::out_of_range("Bad configuration at " + problem);
-    objectprotection::configure(std::make_shared<const LibFlute::MbmsDownloadProtection>(*mtk, key_info_box));
+    objectprotection::configure(std::make_shared<const LibFlute::MbmsDownloadProtection>(*mtk));
     ogs_info("The objects of the Distribution Sessions are protected with the MTK of KeyID %s", LibFlute::MbmsDownloadProtection::key_id(*mtk).c_str());
 }
 

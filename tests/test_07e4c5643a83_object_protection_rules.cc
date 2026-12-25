@@ -49,9 +49,8 @@ static std::map<std::string, std::string> good()
 /* Whether the values are refused, and whether the reason names the setting. */
 static bool refused(const std::map<std::string, std::string> &values, const std::string &setting)
 {
-    std::vector<uint8_t> box;
     std::string problem;
-    const auto mtk = objectprotection::parse(values, box, problem);
+    const auto mtk = objectprotection::parse(values, problem);
     return !mtk && problem.find("mbstf.objectProtection" + (setting.empty() ? std::string() : "." + setting)) != std::string::npos;
 }
 
@@ -65,26 +64,25 @@ int main()
         check(!parseHex("") && !parseHex("0x") && !parseHex("abc") && !parseHex("zz") && !parseHex("00 11"), "nothing, an odd number of digits, and text that is not hexadecimal are not octets");
     }
 
-    /* the boxes of the optional key info */
+    /* the URL of the key issuer */
     {
-        using objectprotection::areBoxes;
-        check(areBoxes({0, 0, 0, 12, 'o', 'b', 'k', 'i', 1, 2, 3, 4}), "one box whose size is the octets is a box");
-        check(areBoxes({0, 0, 0, 8, 'a', 'b', 'c', 'd', 0, 0, 0, 9, 'e', 'f', 'g', 'h', 1}), "two boxes are boxes");
-        check(!areBoxes({}) && !areBoxes({0, 0, 0, 12, 'o', 'b', 'k', 'i', 1, 2, 3}) && !areBoxes({0, 0, 0, 4, 'o', 'b', 'k', 'i'}) && !areBoxes({0, 0, 0, 8, 'a', 'b', 'c', 'd', 0}),
-              "no octets, a box that is longer than the octets, a size below 8 and trailing octets are not boxes");
+        using objectprotection::isUrl;
+        check(isUrl("https://mbssf.example/keys") && isUrl("http://10.0.0.1:8080/k?a=b") && isUrl("custom+x-1.0://h"), "an absolute URL is a key issuer URL");
+        check(!isUrl("") && !isUrl("mbssf.example/keys") && !isUrl("://x") && !isUrl("1http://x") && !isUrl("https://") && !isUrl("https://a b") && !isUrl("https://caf\xc3\xa9") && !isUrl("https://x\n"),
+              "nothing, a URL with no scheme, one with no host, with a blank, with a character that is not ASCII, or a control character is not");
+        check(!isUrl("https://" + std::string(65530, 'a')) && isUrl("https://" + std::string(65000, 'a')), "and its length is that of the 16 bit length of the box");
     }
 
     /* an MTK that is what the specification says it is */
     {
-        std::vector<uint8_t> box{9};
         std::string problem;
-        const auto mtk = objectprotection::parse(good(), box, problem);
+        const auto mtk = objectprotection::parse(good(), problem);
         check(mtk.has_value() && problem.empty(), "the settings of an MTK are taken");
         if (mtk) {
             check(mtk->key_domain_id[0] == 0x13 && mtk->key_domain_id[1] == 0x00 && mtk->key_domain_id[2] == 0x62, "the Key Domain ID is its 3 octets");
             check(mtk->msk_id == 0x00010002, "the MSK ID is its 4 octets");
             check(mtk->mtk_id == 7 && mtk->csb_id == 0x01020304 && mtk->key.size() == 16 && mtk->rand.size() == 16, "the MTK ID, the CSB ID, the MTK and the MIKEY-RAND are what was given");
-            check(box.empty(), "there is no key info box when none was given");
+            check(mtk->key_issuer_url.empty(), "there is no key issuer URL when none was given");
             check(LibFlute::MbmsDownloadProtection::key_id(*mtk) == "EwBiAAEAAgAH", "and the KeyID is the base64 of Key Domain ID || MSK ID || MTK ID");
         }
     }
@@ -108,23 +106,23 @@ int main()
         v = good(); v["mtkId"] = "65535"; check(refused(v, "mtkId"), "the maximum MTK ID is refused");
         v = good(); v["mtkId"] = "-1"; check(refused(v, "mtkId"), "a negative MTK ID is refused");
         v = good(); v["mtkId"] = "seven"; check(refused(v, "mtkId"), "an MTK ID that is no number is refused");
-        v = good(); v["mtkId"] = "65534"; std::vector<uint8_t> box; std::string problem;
-        check(objectprotection::parse(v, box, problem).has_value(), "the MTK ID below the maximum is taken");
+        v = good(); v["mtkId"] = "65534"; std::string problem;
+        check(objectprotection::parse(v, problem).has_value(), "the MTK ID below the maximum is taken");
         v = good(); v["mtk"] = "000102030405060708090a0b0c0d0e"; check(refused(v, "mtk"), "an MTK of 15 octets is refused");
         v = good(); v["mtk"] = "000102030405060708090a0b0c0d0e0f10"; check(refused(v, "mtk"), "an MTK of 17 octets is refused");
         v = good(); v["csbId"] = "4294967296"; check(refused(v, "csbId"), "a CSB ID that is more than 32 bits is refused");
         v = good(); v["csbId"] = "0xffffffff";
-        const auto csb = objectprotection::parse(v, box, problem);
+        const auto csb = objectprotection::parse(v, problem);
         check(csb && csb->csb_id == 0xffffffffu, "a CSB ID in hexadecimal is taken");
-        v = good(); v["csbId"] = "0x1"; const auto odd = objectprotection::parse(v, box, problem);
+        v = good(); v["csbId"] = "0x1"; const auto odd = objectprotection::parse(v, problem);
         check(odd && odd->csb_id == 1, "and one with an odd number of digits");
         v = good(); v["csbId"] = "12x"; check(refused(v, "csbId"), "a CSB ID that is no number is refused");
         v = good(); v["mikeyRand"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; check(refused(v, "mikeyRand"), "a MIKEY-RAND of 15 octets is refused");
-        v = good(); v["mikeyRand"] = std::string(64, 'a'); check(objectprotection::parse(v, box, problem).has_value(), "a MIKEY-RAND of more than 16 octets is taken");
-        v = good(); v["keyInfoBox"] = "0000000c6f626b6901020304";
-        const auto with_box = objectprotection::parse(v, box, problem);
-        check(with_box && box == std::vector<uint8_t>({0, 0, 0, 12, 'o', 'b', 'k', 'i', 1, 2, 3, 4}), "a key info box is taken as the octets given");
-        v = good(); v["keyInfoBox"] = "0000001c6f626b69"; check(refused(v, "keyInfoBox"), "a key info box that is not a box is refused");
+        v = good(); v["mikeyRand"] = std::string(64, 'a'); check(objectprotection::parse(v, problem).has_value(), "a MIKEY-RAND of more than 16 octets is taken");
+        v = good(); v["keyIssuerUrl"] = "https://mbssf.example/keys";
+        const auto with_issuer = objectprotection::parse(v, problem);
+        check(with_issuer && with_issuer->key_issuer_url == "https://mbssf.example/keys", "a key issuer URL is taken as it was given");
+        v = good(); v["keyIssuerUrl"] = "mbssf.example/keys"; check(refused(v, "keyIssuerUrl"), "a key issuer URL that is no absolute URL is refused");
         v = good(); v["keyInfo"] = "00"; check(refused(v, "keyInfo"), "a setting that is not one of the MBSTF is refused, so that a mistake in a name does not leave the objects unprotected");
     }
 

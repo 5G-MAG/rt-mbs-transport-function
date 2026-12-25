@@ -20,6 +20,10 @@
  *
  * TS 33.246 V19.0.0 clause 6.3.2.1A: "NOTE 2: The MBMS User Service announcements are not protected when sent over MBMS bearer."
  *
+ * TS 33.246 V19.0.0 clause 6.6.3.2: "KeyIssuerPresent set to 1 if KeyIssuerURL is provided (the DCF RightsIssuerURL field is not used)"
+ *
+ * TS 33.246 V19.0.0 clause 6.6.3.2: "KeyID is the base64 encoded concatenation (Key Domain ID || MSK ID || MTK ID)."
+ *
  * The MTK and what goes with it, and the keys that RFC 3830 clause 4.1.3 gives for it, are those of the known answers of rt-libflute's test_07e4c5643a83_mbms_download_protection.cpp.
  */
 
@@ -192,6 +196,25 @@ static Opened open(const Bytes &dcf)
     return o;
 }
 
+/* The OMABCASTKeyInfoBox that the DCFs of the MTK of PROTECTION have, laid out by hand from clause 13.1.1 of OMA-TS-DRM_XBS-V1_0-20090212-A: size, obki, version and flags, one key info, the flags
+ * (KeyIssuerPresent in the most significant bit), KeyIDType 0x02 (3GPP MBMS), the length of the KeyID and the KeyID, which is the base64 of Key Domain ID || MSK ID || MTK ID
+ * (13 00 62 || 00 01 00 02 || 00 07), and the KeyIssuerURL with its 16 bit length when there is one. */
+static Bytes keyInfoBox(const std::string &issuer)
+{
+    const std::string key_id = "EwBiAAEAAgAH";
+    Bytes content = {0x01, static_cast<uint8_t>(issuer.empty() ? 0x00 : 0x80), 0x02, static_cast<uint8_t>(key_id.size())};
+    content.insert(content.end(), key_id.begin(), key_id.end());
+    if (!issuer.empty()) {
+        content.push_back(static_cast<uint8_t>(issuer.size() >> 8));
+        content.push_back(static_cast<uint8_t>(issuer.size()));
+        content.insert(content.end(), issuer.begin(), issuer.end());
+    }
+    const uint32_t size = static_cast<uint32_t>(8 + 4 + content.size());
+    Bytes box = {static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16), static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size), 'o', 'b', 'k', 'i', 0, 0, 0, 0};
+    box.insert(box.end(), content.begin(), content.end());
+    return box;
+}
+
 static std::string asText(const Bytes &b) { return std::string(b.begin(), b.end()); }
 static bool has(const std::string &haystack, const std::string &needle) { return haystack.find(needle) != std::string::npos; }
 
@@ -300,7 +323,7 @@ int main(int argc, char **argv)
                 object_opens = true;
                 object_text = opened.plain;
                 check(opened.minorVersion == 2 && opened.contentType == "text/plain", "the object is a DCF of minor version 2 that says what it holds (text/plain; got \"" + opened.contentType + "\")");
-                check(opened.extendedHeaders.empty(), "no key info box was set, so none is written");
+                check(opened.extendedHeaders == keyInfoBox(""), "the extended headers are the key info box of the MTK: KeyIDType 0x02 and the KeyID of Key Domain ID, MSK ID and MTK ID, no key issuer");
             } else if (has(asText(o.second), "v=0")) {
                 sdp_text = asText(o.second);
             }
@@ -313,16 +336,16 @@ int main(int argc, char **argv)
         check(sdp_text == sdp, "the metadata unit is sent as it is, not protected");
     }
 
-    /* with the key info box */
+    /* with the key issuer URL */
     {
-        const std::string box_settings = std::string(PROTECTION) + "    keyInfoBox: 0000000c6f626b6901020304\n";
-        const Run r = run(daemon_path, box_settings, "keyinfo", body, "text/plain", sdp);
+        const std::string issuer_settings = std::string(PROTECTION) + "    keyIssuerUrl: https://mbssf.example/keys\n";
+        const Run r = run(daemon_path, issuer_settings, "keyissuer", body, "text/plain", sdp);
         bool seen = false;
         for (const auto &o : r.objects.byToi) {
             const Opened opened = open(o.second);
-            if (opened.isDcf && opened.signatureVerifies && opened.plain == body) seen = opened.extendedHeaders == Bytes({0, 0, 0, 12, 'o', 'b', 'k', 'i', 1, 2, 3, 4});
+            if (opened.isDcf && opened.signatureVerifies && opened.plain == body) seen = opened.extendedHeaders == keyInfoBox("https://mbssf.example/keys");
         }
-        check(seen, "the key info box of the settings is written, as it was given, in the extended headers of the DCF of the object, under the signature");
+        check(seen, "the key issuer URL of the settings is the KeyIssuerURL of the key info box of the DCF of the object, under the signature");
     }
 
     /* without the setting */
