@@ -459,10 +459,11 @@ void Context::parseObjectProtection(Open5GSYamlIter &iter)
         values[key] = child.value() ? child.value() : "";
     }
     std::string problem;
-    const auto mtk = objectprotection::parse(values, problem);
-    if (!mtk) throw std::out_of_range("Bad configuration at " + problem);
-    objectprotection::configure(std::make_shared<const LibFlute::MbmsDownloadProtection>(*mtk));
-    ogs_info("The objects of the Distribution Sessions are protected with the MTK of KeyID %s", LibFlute::MbmsDownloadProtection::key_id(*mtk).c_str());
+    const auto settings = objectprotection::parse(values, problem);
+    if (!settings) throw std::out_of_range("Bad configuration at " + problem);
+    objectprotection::configure(*settings);
+    ogs_info("The objects of the Distribution Sessions are protected with the %s of KeyID %s", settings->mtkGiven ? "MTK" : "MTK that the MBSTF made",
+             LibFlute::MbmsDownloadProtection::key_id(settings->mtk).c_str());
 }
 
 void Context::parsePacketFec(Open5GSYamlIter &iter)

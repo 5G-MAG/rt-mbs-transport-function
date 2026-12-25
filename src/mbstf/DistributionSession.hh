@@ -238,6 +238,11 @@ private:
     void _apiInBandMetadataCreate(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                   const std::optional<NfServer::InterfaceMetadata> &api,
                                   const NfServer::AppMetadata &app_meta);
+    /** GET .../dist-sessions/{distSessionRef}/in-band-metadata: the MIKEY message (application/mikey) that carries the MTK that the MBSTF made (mbstf.objectProtection with an msk),
+     *  which the MBSF reads, with the MSK that it has, to get the MTK and its key identifier (TS 33.501 clause W.4.1.2). 404 when the MBSTF did not make the MTK. */
+    void _apiInBandMetadataGet(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
+                               const std::optional<NfServer::InterfaceMetadata> &api,
+                               const NfServer::AppMetadata &app_meta);
     void _apiSubscriptionDelete(const DistributionSessionSubscription &dist_sess_subsc,
                                 Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                 const std::optional<NfServer::InterfaceMetadata> &api,

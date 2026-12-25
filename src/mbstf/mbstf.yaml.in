@@ -426,8 +426,11 @@ mbstf:
     #  keyDomainId: 130062         # Key Domain ID (MCC || MNC), 3 octets in hexadecimal
     #  mskId: 00010002             # MSK ID, 4 octets: Key Group part and Key Number part, neither zero
     #  mtkId: 7                    # MTK ID, 1 to 65534
-    #  mtk: 000102030405060708090a0b0c0d0e0f      # the MTK, 16 octets in hexadecimal
-    #  csbId: 16909060             # CSB ID of the MIKEY message that delivers the MTK
+    #  mtk: 000102030405060708090a0b0c0d0e0f      # the MTK, 16 octets in hexadecimal; or, instead of it,
+    #  msk: 202122232425262728292a2b2c2d2e2f      # the MSK, 16 octets: the MBSTF then makes the MTK itself, at start (TS 33.501 clause W.4.1.2), and the MBSF reads it from the
+    #                                             # MIKEY message that GET .../in-band-metadata gives, which is protected with this MSK
+    #  csbId: 16909060             # CSB ID of the MIKEY message that delivers the MTK (made at random when the MTK is made by the MBSTF and none is given)
+    #  salt: 808182838485868788898a8b8c8d   # the master salt that comes with the MTK for a streaming service, 14 octets
     #  mikeyRand: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   # the MIKEY-RAND that was sent with the MSK, 16 octets or more
     #  keyIssuerUrl: https://mbssf.example/keys   # optional: the URL that a UE asks for the keys, the KeyIssuerURL of the key info box of the DCFs
     # The certificates that a Client Credentials Assertion (the 3gpp-Sbi-Client-Credentials header, TS 29.500 clause 6.7.5) is verified against: a PEM file with the

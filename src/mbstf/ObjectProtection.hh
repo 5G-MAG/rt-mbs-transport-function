@@ -18,14 +18,19 @@
  * under the License.
  */
 
+#include <openssl/rand.h>
+
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "MbmsDownloadProtection.h"
 
+#include "MikeyMtkMessage.hh"
 #include "ObjectProtectionRules.hh"
 #include "ObjectStore.hh"
 #include "common.hh"
@@ -46,6 +51,8 @@ MBSTF_NAMESPACE_START
  */
 namespace objectprotection {
 
+using Bytes = std::vector<uint8_t>;
+
 /** What an object is sent as. */
 struct Form {
     std::shared_ptr<const ObjectStore::ObjectData> data;   ///< the octets of the file of the FLUTE session
@@ -59,10 +66,74 @@ inline std::shared_ptr<const LibFlute::MbmsDownloadProtection> &protection()
     return instance;
 }
 
+/** What the MIKEY message of an MTK that the MBSTF made is made of, and the message itself, one for a download service and one for a streaming service; none when the MTK is the
+ * operator's. */
+struct Made {
+    mikeymtk::Message message;
+    Bytes msk;
+    Bytes rand;
+};
+inline std::optional<Made> &made()
+{
+    static std::optional<Made> instance;
+    return instance;
+}
+
+/** The Content-Location that the MIKEY message of the MTK has in the FLUTE session, an URN, as the specifications name none. */
+inline const char *const MTK_MESSAGE_LOCATION = "urn:3gpp:mbs:mtk-message";
+
+/** The MIKEY message that carries the MTK that the MBSTF made, for a download service (the MTK as a TGK) or a streaming service (a TEK with the salt of SRTP); none when the MTK is
+ * the operator's, or the salt is not there for a streaming service. */
+inline std::optional<mikeymtk::Bytes> mtkMessage(bool streaming)
+{
+    if (!made()) return std::nullopt;
+    mikeymtk::Message message = made()->message;
+    if (!streaming) message.salt.reset();
+    else if (!message.salt) return std::nullopt;
+    return mikeymtk::build(message, made()->msk, made()->rand);
+}
+
 /** Protect with the MTK given, or with none. */
 inline void configure(const std::shared_ptr<const LibFlute::MbmsDownloadProtection> &protect)
 {
     protection() = protect;
+    if (!protect) made().reset();
+}
+
+/** Protect as the settings of mbstf.objectProtection say: the MTK is the operator's, or made here (a random MTK, with a random CSB ID when none was given and a random salt when none was
+ * given) and put in a MIKEY message under the MSK; the master salt is for the MIKEY message of a streaming service.
+ *  Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
+inline void configure(Settings settings)
+{
+    if (!settings.mtkGiven) {
+        settings.mtk.key.resize(16);
+        if (RAND_bytes(settings.mtk.key.data(), 16) != 1) throw std::runtime_error("no random MTK");
+        if (!settings.csbIdGiven) {
+            uint32_t csb = 0;
+            if (RAND_bytes(reinterpret_cast<unsigned char *>(&csb), sizeof(csb)) != 1) throw std::runtime_error("no random CSB ID");
+            settings.mtk.csb_id = csb;
+        }
+        if (!settings.saltGiven) {
+            settings.salt.resize(14);
+            if (RAND_bytes(settings.salt.data(), 14) != 1) throw std::runtime_error("no random salt");
+        }
+    }
+    const auto protect = std::make_shared<const LibFlute::MbmsDownloadProtection>(settings.mtk);
+    protection() = protect;
+    made().reset();
+    if (!settings.mtkGiven) {
+        Made m;
+        m.message.keyDomainId = settings.mtk.key_domain_id;
+        m.message.mskId = settings.mtk.msk_id;
+        m.message.mtkId = settings.mtk.mtk_id;
+        m.message.mtk = settings.mtk.key;
+        if (!settings.salt.empty()) m.message.salt = settings.salt;
+        m.message.csbId = settings.mtk.csb_id;
+        m.message.counter = 1;
+        m.msk = settings.msk;
+        m.rand = settings.mtk.rand;
+        made() = m;
+    }
 }
 
 /** The octets of the FDT Instance as they are sent: the DCF of them when the objects are protected, as they are otherwise.

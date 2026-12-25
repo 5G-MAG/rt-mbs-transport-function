@@ -79,11 +79,11 @@ int main()
         const auto mtk = objectprotection::parse(good(), problem);
         check(mtk.has_value() && problem.empty(), "the settings of an MTK are taken");
         if (mtk) {
-            check(mtk->key_domain_id[0] == 0x13 && mtk->key_domain_id[1] == 0x00 && mtk->key_domain_id[2] == 0x62, "the Key Domain ID is its 3 octets");
-            check(mtk->msk_id == 0x00010002, "the MSK ID is its 4 octets");
-            check(mtk->mtk_id == 7 && mtk->csb_id == 0x01020304 && mtk->key.size() == 16 && mtk->rand.size() == 16, "the MTK ID, the CSB ID, the MTK and the MIKEY-RAND are what was given");
-            check(mtk->key_issuer_url.empty(), "there is no key issuer URL when none was given");
-            check(LibFlute::MbmsDownloadProtection::key_id(*mtk) == "EwBiAAEAAgAH", "and the KeyID is the base64 of Key Domain ID || MSK ID || MTK ID");
+            check(mtk->mtk.key_domain_id[0] == 0x13 && mtk->mtk.key_domain_id[1] == 0x00 && mtk->mtk.key_domain_id[2] == 0x62, "the Key Domain ID is its 3 octets");
+            check(mtk->mtk.msk_id == 0x00010002, "the MSK ID is its 4 octets");
+            check(mtk->mtk.mtk_id == 7 && mtk->mtk.csb_id == 0x01020304 && mtk->mtk.key.size() == 16 && mtk->mtk.rand.size() == 16, "the MTK ID, the CSB ID, the MTK and the MIKEY-RAND are what was given");
+            check(mtk->mtk.key_issuer_url.empty(), "there is no key issuer URL when none was given");
+            check(LibFlute::MbmsDownloadProtection::key_id(mtk->mtk) == "EwBiAAEAAgAH", "and the KeyID is the base64 of Key Domain ID || MSK ID || MTK ID");
         }
     }
 
@@ -113,15 +113,26 @@ int main()
         v = good(); v["csbId"] = "4294967296"; check(refused(v, "csbId"), "a CSB ID that is more than 32 bits is refused");
         v = good(); v["csbId"] = "0xffffffff";
         const auto csb = objectprotection::parse(v, problem);
-        check(csb && csb->csb_id == 0xffffffffu, "a CSB ID in hexadecimal is taken");
+        check(csb && csb->mtk.csb_id == 0xffffffffu, "a CSB ID in hexadecimal is taken");
         v = good(); v["csbId"] = "0x1"; const auto odd = objectprotection::parse(v, problem);
-        check(odd && odd->csb_id == 1, "and one with an odd number of digits");
+        check(odd && odd->mtk.csb_id == 1, "and one with an odd number of digits");
         v = good(); v["csbId"] = "12x"; check(refused(v, "csbId"), "a CSB ID that is no number is refused");
         v = good(); v["mikeyRand"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; check(refused(v, "mikeyRand"), "a MIKEY-RAND of 15 octets is refused");
         v = good(); v["mikeyRand"] = std::string(64, 'a'); check(objectprotection::parse(v, problem).has_value(), "a MIKEY-RAND of more than 16 octets is taken");
+        /* the MTK is given, or made from the MSK */
+        v = good(); v.erase("mtk"); v["msk"] = "202122232425262728292a2b2c2d2e2f"; v.erase("csbId");
+        const auto made = objectprotection::parse(v, problem);
+        check(made && !made->mtkGiven && made->msk.size() == 16 && !made->csbIdGiven && !made->saltGiven, "an msk, with no mtk and no csbId, is the MSK to make the MTK from, and the CSB ID is to be made too (" + problem + ")");
+        v = good(); v["msk"] = "202122232425262728292a2b2c2d2e2f"; check(refused(v, ""), "an mtk and an msk together are refused, so that it is clear whose MTK it is");
+        v = good(); v.erase("mtk"); check(refused(v, ""), "neither an mtk nor an msk is refused");
+        v = good(); v.erase("mtk"); v["msk"] = "2021"; check(refused(v, "msk"), "an MSK of 2 octets is refused");
+        v = good(); v["salt"] = "808182838485868788898a8b8c8d";
+        const auto with_salt = objectprotection::parse(v, problem);
+        check(with_salt && with_salt->saltGiven && with_salt->salt.size() == 14, "a salt of 14 octets is taken (the master salt of SRTP)");
+        v = good(); v["salt"] = "8081828384858687"; check(refused(v, "salt"), "a salt of 8 octets is refused");
         v = good(); v["keyIssuerUrl"] = "https://mbssf.example/keys";
         const auto with_issuer = objectprotection::parse(v, problem);
-        check(with_issuer && with_issuer->key_issuer_url == "https://mbssf.example/keys", "a key issuer URL is taken as it was given");
+        check(with_issuer && with_issuer->mtk.key_issuer_url == "https://mbssf.example/keys", "a key issuer URL is taken as it was given");
         v = good(); v["keyIssuerUrl"] = "mbssf.example/keys"; check(refused(v, "keyIssuerUrl"), "a key issuer URL that is no absolute URL is refused");
         v = good(); v["keyInfo"] = "00"; check(refused(v, "keyInfo"), "a setting that is not one of the MBSTF is refused, so that a mistake in a name does not leave the objects unprotected");
     }

@@ -23,6 +23,7 @@
 #include "ogs-sbi.h"
 
 // standard template library includes
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <stdexcept>
@@ -54,6 +55,7 @@
 #include "ObjectIngester.hh"
 #include "ObjectPackager.hh"
 #include "ObjectProtection.hh"
+#include "PacketController.hh"
 #include "ObjectStore.hh"
 #include "Open5GSEvent.hh"
 #include "Open5GSSBIMessage.hh"
@@ -500,11 +502,13 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                                     /* is .../dist-sessions/{distSessionRef}/in-band-metadata */
                                     if (method == OGS_SBI_HTTP_METHOD_POST) {
                                         dist_session->_apiInBandMetadataCreate(stream, message, request, api, app_meta);
+                                    } else if (method == OGS_SBI_HTTP_METHOD_GET) {
+                                        dist_session->_apiInBandMetadataGet(stream, message, request, api, app_meta);
                                     } else {
                                         std::string err = std::format("Distribution Session [{}] in-band-metadata: method [{}] not allowed for this resource", dist_session_id, method);
                                         ogs_error("%s", err.c_str());
                                         ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_METHOD_NOT_ALLOWED, 3, message, app_meta, api, std::nullopt, err,
-                                                                    std::nullopt, std::nullopt, std::nullopt, OGS_SBI_HTTP_METHOD_POST));
+                                                                    std::nullopt, std::nullopt, std::nullopt, OGS_SBI_HTTP_METHOD_GET ", " OGS_SBI_HTTP_METHOD_POST));
                                     }
                                 } else {
                                     /* is .../dist-sessions/{distSessionRef}/??? */
@@ -1767,6 +1771,36 @@ void DistributionSession::_apiSubscriptionCreate(Open5GSSBIStream &stream, Open5
                                                                         std::nullopt, api, app_meta));
     ogs_assert(response);
     NfServer::populateResponse(response, rsp_body, OGS_SBI_HTTP_STATUS_CREATED);
+    ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
+}
+
+void DistributionSession::_apiInBandMetadataGet(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
+                                const std::optional<NfServer::InterfaceMetadata> &api,
+                                const NfServer::AppMetadata &app_meta)
+{
+    (void)request;
+    /* The MIKEY message that carries the MTK that the MBSTF made, for the MBSF that has the MSK it is protected with: the MTK and its key identifier are in it. The MBSF has no other way
+       to get them, and TS 26.502 does not define the interface. The message is that of a download service for an object session and that of a streaming service for a packet session.
+       Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
+    const bool streaming = dynamic_cast<PacketController*>(controller().get()) != nullptr;
+    const std::optional<std::vector<uint8_t>> mikey(objectprotection::mtkMessage(streaming));
+    if (!mikey) {
+        static const char *err = "The MBSTF has no MTK message to give: it did not make the MTK (mbstf.objectProtection needs an msk and no mtk for that)";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_NOT_FOUND, 3, message, app_meta, api, "Not Found", err));
+        return;
+    }
+    std::shared_ptr<Open5GSSBIResponse> response(NfServer::newResponse(std::nullopt, "application/mikey", std::nullopt, std::nullopt, 0, std::nullopt, api, app_meta));
+    ogs_assert(response);
+    response->headerSet("Content-Location", objectprotection::MTK_MESSAGE_LOCATION);
+    /* The message is binary and has zero octets, so it is copied by its length (populateResponse() copies a string up to its first zero octet). */
+    char *body = static_cast<char*>(ogs_malloc(mikey->size() + 1));
+    ogs_assert(body);
+    std::copy(mikey->begin(), mikey->end(), body);
+    body[mikey->size()] = '\0';
+    response->contentLength(mikey->size());
+    response->content(body);
+    response->status(OGS_SBI_HTTP_STATUS_OK);
     ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
 }
 
