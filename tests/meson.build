@@ -372,3 +372,8 @@ test('test_srtp_daemon',
 test('test_mtk_generation',
     executable('testMtkGeneration', 'test_07e4c5643a83_mtk_generation.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# A 503 or a 429 of a server that the MBSTF accesses (the origin it pulls from, the consumer it notifies) is not an answer to a request of the API: no INBOUND_SERVER_ERROR (502) arises, see the test's own file comment.
+test('test_inbound_server_errors',
+    executable('testInboundServerErrors', 'test_1279e15560da_inbound_server_errors.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
