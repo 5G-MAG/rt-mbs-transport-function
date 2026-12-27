@@ -25,6 +25,11 @@
  *
  * TS 33.246 V19.0.0 clause 6.3.3.2.1: “The mime-type of the object carrying the MIKEY message shall be the IANA-registered type for MIKEY.”
  *
+ * The resource has POST (the MBSTF is given a unit) and GET (the MBSF reads the MIKEY message of the MTK that the MBSTF made, case 07e4c5643a83, test_07e4c5643a83_mtk_generation.cc), so the
+ * method that this test uses for a method that the resource does not have is DELETE, and the Allow header lists both:
+ *
+ * TS 29.500 V19.7.1 clause 5.2.7.2: “If the NF supports the HTTP method for several resources in the API, but not for the target resource of a given HTTP request, the NF shall reject the request with the HTTP status code "405 Method Not Allowed" and shall include in the response an Allow header field containing the supported method(s) for that resource.”
+ *
  * The specifications do not say how the MBSTF gets the new version. The sentences of clause 9.3.7.3 do not name the entity that produces the new Session Description or the
  * interface that hands it to the sender, and TS 29.581 V19.3.0 has no attribute for it: DistSession (clause 6.1.6.2.4) and ObjDistributionData (clause 6.1.6.2.5) carry
  * neither a Session Description nor an Associated Delivery Procedure Description, and Table 6.1.3.1-1 lists no resource for one. The MBSTF takes the smallest carrier that
@@ -135,8 +140,8 @@ int main(int argc, char **argv)
         check(not_active.answered && not_active.status == 409, "a metadata unit for a session that is not ACTIVE has no FLUTE session to go in: 409 (got " + std::to_string(not_active.status) + ")");
         const Reply no_session = request("POST", url + "/33333333-3333-4333-8333-333333333333/in-band-metadata", sdp("3900003600"), {"Content-Location: " + SDP_URL}, "application/sdp");
         check(no_session.answered && no_session.status == 404, "for a session that does not exist: 404 (got " + std::to_string(no_session.status) + ")");
-        const Reply wrong_method = request("GET", in_band);
-        check(wrong_method.answered && wrong_method.status == 405 && wrong_method.header("allow") == "POST", "a method other than POST: 405 with Allow: POST (got " + std::to_string(wrong_method.status) + ", \"" + wrong_method.header("allow") + "\")");
+        const Reply wrong_method = request("DELETE", in_band);
+        check(wrong_method.answered && wrong_method.status == 405 && wrong_method.header("allow") == "GET, POST", "a method that the resource does not have: 405 with Allow: GET, POST (got " + std::to_string(wrong_method.status) + ", \"" + wrong_method.header("allow") + "\")");
     }
     {
         const Reply made = request("POST", url, objectSession(active, "ACTIVE", tunnel_port));
