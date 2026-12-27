@@ -113,6 +113,13 @@ void ObjectListController::sendToPackager(const std::shared_ptr<ObjectStore::Obj
     }
 }
 
+bool ObjectListController::sendInBandObject(const std::shared_ptr<ObjectStore::Object> &object)
+{
+    if (!getObjectListPackager()) return false;
+    sendToPackager(object);
+    return true;
+}
+
 void ObjectListController::activateObjectPackager() {
     packager()->activate();
 }

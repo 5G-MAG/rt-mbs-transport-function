@@ -29,9 +29,14 @@
 #include "ControllerFactory.hh"
 #include "DistributionSession.hh"
 #include "Event.hh"
+#include "App.hh"
+#include "Context.hh"
+#include "DASHManifestHandler.hh"
+#include "HLSManifestHandler.hh"
 #include "ManifestHandlerFactory.hh"
 #include "ObjectController.hh"
 #include "ObjectListPackager.hh"
+#include "ObjectManifestHandler.hh"
 #include "ObjectStore.hh"
 #include "PullObjectIngester.hh"
 #include "PushObjectIngester.hh"
@@ -118,6 +123,52 @@ std::shared_ptr<ObjectListPackager> ObjectStreamingController::getObjectListPack
     return std::dynamic_pointer_cast<ObjectListPackager>(packager());
 }
 
+bool ObjectStreamingController::includeManifest()
+{
+    return !std::dynamic_pointer_cast<ObjectManifestHandler>(manifestHandler());
+}
+
+void ObjectStreamingController::configureManifestHandler(ManifestHandler &manifest_handler)
+{
+    // The objects of a segment stream are dated from their first byte, with the configured times (an explicit object manifest, HLS and the DASH MPD,
+    // whose own times are the base of the offset).
+    // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
+    auto *object_manifest_hndlr = dynamic_cast<ObjectManifestHandler*>(&manifest_handler);
+    auto *hls_hndlr = dynamic_cast<HLSManifestHandler*>(&manifest_handler);
+    auto *dash_hndlr = dynamic_cast<DASHManifestHandler*>(&manifest_handler);
+    if (!object_manifest_hndlr && !hls_hndlr && !dash_hndlr) return;
+    const auto times = streamingTimes();
+    if (object_manifest_hndlr) object_manifest_hndlr->objectStreamingMode(true, times.first, times.second);
+    if (hls_hndlr) hls_hndlr->streamingTimes(times.first, times.second);
+    if (dash_hndlr) dash_hndlr->streamingTimes(times.first, times.second);
+}
+
+std::pair<std::optional<std::chrono::milliseconds>, std::optional<std::chrono::milliseconds> > ObjectStreamingController::streamingTimes() const
+{
+    const auto &globals = App::self().context()->manifestGlobals;
+    return std::make_pair(globals.distributionOffset, globals.cleanUpTime);
+}
+
+bool ObjectStreamingController::checkObjectActiveInManifest(const std::shared_ptr<ObjectStore::Object> &object)
+{
+    /* Only the object manifest says which objects are active; the DASH handler leaves every object that it fetched to the packager. */
+    const auto object_manifest_hndlr = std::dynamic_pointer_cast<const ObjectManifestHandler>(manifestHandler());
+    if (!object_manifest_hndlr) return true;
+    return object_manifest_hndlr->isObjectURLActive(object->second.getOriginalUrl());
+}
+
+void ObjectStreamingController::finishRequestInManifestHandler(const std::shared_ptr<ObjectStore::Object> &object)
+{
+    auto object_manifest_hndlr = std::dynamic_pointer_cast<ObjectManifestHandler>(manifestHandler());
+    if (object_manifest_hndlr) {
+        object_manifest_hndlr->finishRequest(object->second.getOriginalUrl());
+        return;
+    }
+    /* a handler that reads the objects it fetches, such as the media playlists of HLS, is given them */
+    auto handler = manifestHandler();
+    if (handler) handler->objectIngested(object);
+}
+
 void ObjectStreamingController::sendToPackager(const std::shared_ptr<ObjectStore::Object> &object)
 {
     auto packager = getObjectListPackager();
@@ -132,6 +183,15 @@ void ObjectStreamingController::sendToPackager(const std::shared_ptr<ObjectStore
         ObjectListPackager::PackageItem item(object, object->second.availabilityStartTime());
         packager->add(item);
     }
+}
+
+bool ObjectStreamingController::sendInBandObject(const std::shared_ptr<ObjectStore::Object> &object)
+{
+    /* Undated: the object has no availability start time to be ordered by, so it goes ahead of the dated segments. */
+    auto packager = getObjectListPackager();
+    if (!packager) return false;
+    packager->add(ObjectListPackager::PackageItem(object));
+    return true;
 }
 
 const std::optional<std::string> &ObjectStreamingController::getObjectDistributionBaseUrl() const {

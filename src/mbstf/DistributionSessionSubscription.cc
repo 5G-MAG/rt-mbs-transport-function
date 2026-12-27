@@ -17,12 +17,15 @@
  * under the License.
  */
 
+#include <cctype>
 #include <chrono>
 #include <limits>
 #include <utility>
 #include <list>
 #include <map>
 #include <memory>
+#include <optional>
+#include <sstream>
 #include <string>
 
 #include <uuid/uuid.h>
@@ -33,6 +36,7 @@
 #include "App.hh"
 #include "DistributionSession.hh"
 #include "DistributionSessionNotificationEvent.hh"
+#include "JsonPatch.hh"
 #include "LocalEvents.hh"
 #include "Open5GSNetworkFunction.hh"
 #include "Open5GSTimer.hh"
@@ -133,6 +137,7 @@ public:
 }
 
 static int __notify_client_cb(int status, ogs_sbi_response_t *response, void *data);
+static std::optional<std::chrono::system_clock::time_point> parse_expiry_time(const std::optional<std::string> &expiry_time);
 
 namespace {
     struct RequestData {
@@ -169,7 +174,14 @@ DistributionSessionSubscription::DistributionSessionSubscription(const std::weak
 {
     _setSubscriptionId();
     _setEventFlags();
-    _setExpiryTime();
+    try {
+        _setExpiryTime();
+    } catch (...) {
+        /* the destructor does not run for an object that is not constructed */
+        delete m_cache;
+        m_cache = nullptr;
+        throw;
+    }
     _scheduleExpiryTimer();
 }
 
@@ -184,7 +196,14 @@ DistributionSessionSubscription::DistributionSessionSubscription(const std::weak
 {
     _setSubscriptionId();
     _setEventFlags();
-    _setExpiryTime();
+    try {
+        _setExpiryTime();
+    } catch (...) {
+        /* the destructor does not run for an object that is not constructed */
+        delete m_cache;
+        m_cache = nullptr;
+        throw;
+    }
     _scheduleExpiryTimer();
 }
 
@@ -265,7 +284,8 @@ bool DistributionSessionSubscription::operator==(const DistributionSessionSubscr
 
 const std::string &DistributionSessionSubscription::notifyUri() const
 {
-    auto notify_uri = m_distSessionSubscription.getNotifyUri();
+    /* a reference, not a copy: the string that is returned is the one of the model, which outlives the call */
+    const auto &notify_uri = m_distSessionSubscription.getNotifyUri();
     if (!notify_uri) {
         static const std::string empty{};
         return empty;
@@ -285,18 +305,23 @@ const std::optional<std::string> &DistributionSessionSubscription::nfcInstanceId
 
 DistributionSessionSubscription &DistributionSessionSubscription::update(CJson &json, bool as_request)
 {
-    /* Update from json patch */
-    if (json.isArray()) {
-        for (auto json_patch_it = json.begin(); json_patch_it != json.end(); ++json_patch_it) {
-            m_distSessionSubscription.applyJSONPatch(*json_patch_it);
-        }
-    } else if (json.isObject()) {
-        m_distSessionSubscription.applyJSONPatch(json);
-    } else {
-        throw ModelException("Not a correctly formatted JSON patch list", "DistSessionSubscription");
+    // The patch document is applied, with all its operations or none, to the representation of the subscription, and the subscription that it
+    // gives replaces this one once it has been read: a patch that fails at one of its operations leaves the subscription as it was.
+    // Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.3.5.3.2.
+    CJson document = m_distSessionSubscription.toJSON(true);
+    const auto &subscription_uri = m_distSessionSubscription.getDistSessionSubscUri();
+    if (subscription_uri) document.set("distSessionSubscUri", CJson::wrap(subscription_uri.value()));
+    CJson patched_json = JsonPatch::apply(document, json);
+    DistSessionSubscription patched(patched_json, true);
+    /* the Read-Only subscription URI is not part of a request, so it is taken from the document */
+    {
+        CJson patched_uri = patched_json.getObjectItemCaseSensitive("distSessionSubscUri");
+        if (patched_uri.isString()) patched.setDistSessionSubscUri(std::string(patched_uri.stringValue()));
     }
+    const auto expiry_time = parse_expiry_time(patched.getExpiryTime());
+    m_distSessionSubscription = std::move(patched);
+    m_expiryTime = expiry_time;
     _setEventFlags();
-    _setExpiryTime();
     _scheduleExpiryTimer();
     return *this;
 }
@@ -375,10 +400,7 @@ void DistributionSessionSubscription::sendFinalNotifications() const
     status_notify_req_data->setReportList(report_list);
     std::string body(status_notify_req_data->toJSON(true).serialise());
     ogs_debug("DistributionSessionSubscription[%p]: sending: %s", this, body.c_str());
-    static const std::string post_method(OGS_SBI_HTTP_METHOD_POST);
-    static const std::string api_version(std::format("{}/{}", StatusNotifyReqData::apiName, StatusNotifyReqData::apiVersion));
-    std::shared_ptr<Open5GSSBIRequest> request(new Open5GSSBIRequest(post_method, notify_uri.value(), api_version,
-                                               body, OGS_SBI_CONTENT_JSON_TYPE));
+    std::shared_ptr<Open5GSSBIRequest> request(newStatusNotifyRequest(notify_uri.value(), body));
     if (!s_finalNotifications) s_finalNotifications = new FinalNotifications;
     std::unique_ptr<Open5GSSBIClient> client(new Open5GSSBIClient(notify_uri.value()));
     /* No subscription: nothing is left to account the answer to, and a refusal or redirect is not followed. */
@@ -386,6 +408,22 @@ void DistributionSessionSubscription::sendFinalNotifications() const
     Open5GSSBIClient &client_ref = *client;
     (*s_finalNotifications)[data] = std::move(client);
     client_ref.sendRequest(__notify_client_cb, request, data);
+}
+
+const char *DistributionSessionSubscription::callbackType()
+{
+    return "Nmbstf_DistSession_statusNotification";
+}
+
+std::shared_ptr<Open5GSSBIRequest> DistributionSessionSubscription::newStatusNotifyRequest(const std::string &uri, const std::string &body)
+{
+    static const std::string post_method(OGS_SBI_HTTP_METHOD_POST);
+    static const std::string api_version(std::format("{}/{}", StatusNotifyReqData::apiName, StatusNotifyReqData::apiVersion));
+    std::shared_ptr<Open5GSSBIRequest> request(new Open5GSSBIRequest(post_method, uri, api_version, body, OGS_SBI_CONTENT_JSON_TYPE));
+    // The notification says what kind of callback it is: the receiver may be reached through an SCP or a SEPP, and tells it from other notifications by this.
+    // Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.3.2.1 and annex B.
+    ogs_sbi_header_set(request->ogsSBIRequest()->http.headers, "3gpp-Sbi-Callback", callbackType());
+    return request;
 }
 
 bool DistributionSessionSubscription::discardFinalNotificationResponse(const Open5GSEvent &event)
@@ -438,10 +476,7 @@ void DistributionSessionSubscription::sendNotifications() const
             CJson json = status_notify_req_data->toJSON(true);
             std::string body(json.serialise());
             ogs_debug("DistributionSessionSubscription[%p]: sending: %s", this, body.c_str());
-            static const std::string post_method(OGS_SBI_HTTP_METHOD_POST);
-            static const std::string api_version(std::format("{}/{}", StatusNotifyReqData::apiName, StatusNotifyReqData::apiVersion));
-            std::shared_ptr<Open5GSSBIRequest> request(new Open5GSSBIRequest(post_method, notify_uri.value(), api_version,
-                                                body, OGS_SBI_CONTENT_JSON_TYPE));
+            std::shared_ptr<Open5GSSBIRequest> request(newStatusNotifyRequest(notify_uri.value(), body));
             RequestData *data = new RequestData{this, request, false, reported_before};
             m_cache->client->sendRequest(__notify_client_cb, request, data);
         }
@@ -484,12 +519,8 @@ bool DistributionSessionSubscription::processClientResponse(const Open5GSEvent &
                             m_distSessionSubscription.setNotifyUri(location);
                             m_cache->client.reset(new Open5GSSBIClient(location));
                         }
-                        static const std::string post_method(OGS_SBI_HTTP_METHOD_POST);
-                        static const std::string api_version(std::format("{}/{}", StatusNotifyReqData::apiName,
-                                                                          StatusNotifyReqData::apiVersion));
                         std::string body(req_data->request->content() ? req_data->request->content() : "");
-                        std::shared_ptr<Open5GSSBIRequest> retry(new Open5GSSBIRequest(post_method, location,
-                                                            api_version, body, OGS_SBI_CONTENT_JSON_TYPE));
+                        std::shared_ptr<Open5GSSBIRequest> retry(newStatusNotifyRequest(location, body));
                         RequestData *retry_data = new RequestData{this, retry, true};
                         Open5GSSBIClient *client = nullptr;
                         if (status == OGS_SBI_HTTP_STATUS_PERMANENT_REDIRECT) {
@@ -504,6 +535,14 @@ bool DistributionSessionSubscription::processClientResponse(const Open5GSEvent &
                     /* RFC 9110 section 15: “4xx (Client Error): The request contains bad syntax or cannot be fulfilled”
                        Repeating it unchanged would fail the same way, so it is not repeated. */
                     ogs_warn("Notification to %s rejected %i; not repeated", req_data->request->uri(), status);
+                    // A receiver that says that the subscription is unknown to it is not notified again: the subscription is ended.
+                    // Basis: 3GPP TS 29.500 V19.7.1, clause 6.2.3.
+                    const std::string problem(resp.content() ? resp.content() : "", resp.content() ? resp.contentLength() : 0);
+                    if (answerEndsSubscription(status, problem)) {
+                        ogs_warn("Notification to %s: the receiver does not know the subscription; ending subscription %s",
+                                 req_data->request->uri(), m_subscriptionId.c_str());
+                        terminate();
+                    }
                 } else if (status >= 500 && status <= 599) {
                     /* RFC 9110 section 15: “5xx (Server Error): The server failed to fulfill an apparently valid request”
                        The same notification may therefore succeed later, so its events are put back
@@ -549,6 +588,36 @@ bool DistributionSessionSubscription::processClientResponse(const Open5GSEvent &
     return false;
 }
 
+bool DistributionSessionSubscription::answerEndsSubscription(int status, const std::string &content)
+{
+    if (status != OGS_SBI_HTTP_STATUS_BAD_REQUEST && status != OGS_SBI_HTTP_STATUS_NOT_FOUND) return false;
+    try {
+        const CJson cause = CJson::parse(content).getObjectItemCaseSensitive("cause");
+        if (!cause.isString()) return false;
+        const std::string name(cause.stringValue());
+        return (status == OGS_SBI_HTTP_STATUS_BAD_REQUEST && name == "RESOURCE_CONTEXT_NOT_FOUND") ||
+               (status == OGS_SBI_HTTP_STATUS_NOT_FOUND && name == "SUBSCRIPTION_NOT_FOUND");
+    } catch (const std::exception &) {
+        return false; // no ProblemDetails in the answer
+    }
+}
+
+void DistributionSessionSubscription::terminate() const
+{
+    const std::shared_ptr<DistributionSession> dist_session(m_distributionSession.lock());
+    if (!dist_session) return;
+    /* The answer is handled while the subscriptions of the session are walked, so the removal is left to the event thread afterwards, by
+       the event that removes an expired subscription. */
+    std::shared_ptr<Open5GSEvent> event(new Open5GSEvent(new ogs_event_t));
+    event->ogsEvent()->id = LocalEvents::SUBSCRIPTION_EXPIRED;
+    event->setSbiData(new std::pair<std::string, std::string>(dist_session->distributionSessionId(), m_subscriptionId));
+    try {
+        App::self().ogsApp()->pushEvent(event);
+    } catch (std::exception &ex) {
+        ogs_error("Failed to push the removal of subscription %s: %s", m_subscriptionId.c_str(), ex.what());
+    }
+}
+
 void DistributionSessionSubscription::_setEventFlags()
 {
     m_eventTypes = 0;
@@ -582,18 +651,66 @@ void DistributionSessionSubscription::_setEventFlags()
     }
 }
 
+/* The expiryTime of a subscription is an OpenAPI date-time, which is an RFC 3339 date-time: its time zone is "Z" or an offset from UTC written
+ * as +hh:mm or -hh:mm. The time is the time of day of the date and time less the offset. A value that is not such a time, which the pattern of
+ * the model lets through when a date or a time of day does not exist, is refused as an optional IE with a value that is not correct.
+ * Basis: 3GPP TS 29.571 V19.8.0, clause 5.2.2.
+ */
+static std::chrono::system_clock::time_point parse_expiry_time(const std::string &expiry_time)
+{
+    const auto refuse = [&expiry_time]() {
+        return ModelException(std::string("The expiryTime \"") + expiry_time + "\" is not an RFC 3339 date-time", "DistSessionSubscription",
+                              "expiryTime", fiveg_mag_reftools::ProblemCause::OPTIONAL_IE_INCORRECT);
+    };
+    const auto digit = [&expiry_time](std::string::size_type pos) {
+        return pos < expiry_time.size() && std::isdigit(static_cast<unsigned char>(expiry_time[pos]));
+    };
+
+    std::string local(expiry_time);
+    std::chrono::minutes offset{0};
+    if (!local.empty() && local.back() == 'Z') {
+        local.pop_back();
+    } else if (local.size() > 6) {
+        const auto zone = local.size() - 6;
+        if ((local[zone] != '+' && local[zone] != '-') || !digit(zone + 1) || !digit(zone + 2) || local[zone + 3] != ':' ||
+            !digit(zone + 4) || !digit(zone + 5)) {
+            throw refuse();
+        }
+        const int hours = (local[zone + 1] - '0') * 10 + (local[zone + 2] - '0');
+        const int minutes = (local[zone + 4] - '0') * 10 + (local[zone + 5] - '0');
+        if (hours > 23 || minutes > 59) throw refuse();
+        offset = std::chrono::minutes(hours * 60 + minutes);
+        if (local[zone] == '-') offset = -offset;
+        local.erase(zone);
+    } else {
+        throw refuse();
+    }
+
+    /* the clock reads at most nine digits of a fraction of a second, and a date-time can give more */
+    const auto point = local.find('.');
+    if (point != std::string::npos) {
+        const auto end = local.find_first_not_of("0123456789", point + 1);
+        const auto digits_end = end == std::string::npos ? local.size() : end;
+        if (digits_end - (point + 1) > 9) local.erase(point + 10, digits_end - (point + 10));
+    }
+
+    std::chrono::utc_clock::time_point utc_time;
+    std::istringstream is{local};
+    is.imbue(std::locale("C"));
+    is >> std::chrono::parse("%FT%T", utc_time);
+    if (is.fail() || is.peek() != std::istringstream::traits_type::eof()) throw refuse();
+    return std::chrono::utc_clock::to_sys(utc_time) - offset;
+}
+
+static std::optional<std::chrono::system_clock::time_point> parse_expiry_time(const std::optional<std::string> &expiry_time)
+{
+    if (!expiry_time) return std::nullopt;
+    return parse_expiry_time(expiry_time.value());
+}
+
 void DistributionSessionSubscription::_setExpiryTime()
 {
-    auto opt_expiry_time = m_distSessionSubscription.getExpiryTime();
-    if (!opt_expiry_time) {
-        m_expiryTime.reset();
-    } else {
-        std::chrono::utc_clock::time_point utc_exp_time;
-        std::istringstream is{opt_expiry_time.value()};
-        is.imbue(std::locale("C"));
-        is >> std::chrono::parse("%FT%TZ", utc_exp_time);
-        m_expiryTime = std::chrono::utc_clock::to_sys(utc_exp_time);
-    }
+    m_expiryTime = parse_expiry_time(m_distSessionSubscription.getExpiryTime());
 }
 
 void DistributionSessionSubscription::_scheduleExpiryTimer()

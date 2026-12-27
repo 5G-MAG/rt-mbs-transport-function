@@ -38,11 +38,15 @@ MBSTF_NAMESPACE_START
 void ObjectController::abortIngest()
 {
     if (m_pushIngester) m_pushIngester->abort();
+    /* The ingesters are aborted with the list unlocked: their abort waits for the thread of their events, which takes this mutex for a failed pull, and a DELETE would wait for ever.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.4.1. */
+    std::list<std::shared_ptr<PullObjectIngester>> pull_ingesters;
     {
         std::lock_guard<decltype(m_pullObjectIngestersMutex)> lock(m_pullObjectIngestersMutex);
-        for (auto &ingester : m_pullIngesters) {
-            if (ingester) ingester->abort();
-        }
+        pull_ingesters = m_pullIngesters;
+    }
+    for (auto &ingester : pull_ingesters) {
+        if (ingester) ingester->abort();
     }
     /* The object store carries its own asynchronous event thread, for the same reason and with
        the same deadline as the ingesters' own. */
@@ -184,6 +188,12 @@ void ObjectController::processEvent(Event &event, SubscriptionService &event_ser
         ogs_debug("Object ingest failed for %s: reason = %i", ingest_failed_event.url().c_str(), ingest_failed_event.failureType());
         m_consecutiveIngestFailures++;
         sendEventSynchronous(event); /* repeat ingest failure event to subscribers of this ObjectController */
+        if (m_initialObjectPending.exchange(false)) {
+            /* The failure was reported as DATA_INGEST_FAILURE by the line above, and the session stays INACTIVE instead of becoming ESTABLISHED.
+               Basis: 3GPP TS 26.502 V19.6.0, clause 5.3. */
+            ogs_warn("The initial object %s could not be ingested: the session does not become ESTABLISHED", ingest_failed_event.url().c_str());
+            distributionSession().requestInactive();
+        }
         auto max_failures = App::self().context()->consecutiveIngestFailuresBeforeDeactivate;
         if (max_failures != 0 && m_consecutiveIngestFailures >= max_failures) {
             distributionSession().requestInactive();
@@ -197,6 +207,7 @@ void ObjectController::processEvent(Event &event, SubscriptionService &event_ser
                event.eventName() == ObjectStore::ObjectUpdatedEvent::event_name) {
         /* object successfully added/updated to the object store */
         m_consecutiveIngestFailures = 0;
+        if (m_initialObjectPending.exchange(false)) distributionSession().initialDataIngested();
         /* The MBS AS hosts the object from now on, so that a client that loses part of it can repair it even if the session ends first. */
         if (const auto *changed = dynamic_cast<const ObjectStore::ObjectChangedEvent *>(&event)) retainForRepair(changed->objectId());
     }
@@ -205,14 +216,20 @@ void ObjectController::processEvent(Event &event, SubscriptionService &event_ser
 void ObjectController::retainForRepair(const std::string &object_id)
 {
     const auto &registry = App::self().context()->repairRegistry;
-    if (!registry || !m_objectStore) return;
+    const std::optional<std::string> ingest_base_url = distributionSession().getObjectRepairIngestBaseUrl();
+    if ((!registry && !ingest_base_url) || !m_objectStore) return;
     auto retained = repairObjectOf((*m_objectStore)[object_id]);
     if (!retained) {
         ogs_debug("Object [%s] is not hosted by the MBS AS", object_id.c_str());
         return;
     }
     const std::string path(retained->path);
-    if (registry->put(distributionSession().distributionSessionId(), path, std::move(retained->object), RepairObjectStore::clock_type::now())) {
+    /* The MBS AS that is not part of this process is fed by publishing to the ingest endpoint that the session names.
+       Basis: 3GPP TS 26.502 V19.6.0, clause 4.3.4. */
+    if (ingest_base_url && m_repairForwarder.publish(*ingest_base_url, path, retained->object)) {
+        ogs_debug("Object [%s] queued for the MBS AS at %s", object_id.c_str(), ingest_base_url->c_str());
+    }
+    if (registry && registry->put(distributionSession().distributionSessionId(), path, std::move(retained->object), RepairObjectStore::clock_type::now())) {
         ogs_debug("Object [%s] kept for repair at %s", object_id.c_str(), path.c_str());
     }
 }
@@ -253,13 +270,24 @@ void ObjectController::reconfigureObjectStore()
 
 void ObjectController::establishInactiveInputs()
 {
+    m_initialObjectPending = false;
     std::lock_guard<decltype(m_pullObjectIngestersMutex)> guard(m_pullObjectIngestersMutex);
     m_pullIngesters.clear();
     if (distributionSession().getObjectAcquisitionMethod() == "PUSH" && !m_pushIngester) initPushObjectIngester();
 }
 
+bool ObjectController::requiresInitialData() const
+{
+    /* A push is the application provider's to send, and the session reaches ESTABLISHED when its endpoint is listening. */
+    if (!App::self().context()->objectSessionRequiresInitialObject) return false;
+    if (distributionSession().getObjectAcquisitionMethod() != "PULL") return false;
+    const auto &pull_urls = distributionSession().getObjectAcquisitionPullUrls();
+    return pull_urls.has_value() && !pull_urls->empty();
+}
+
 void ObjectController::establishActiveInputs()
 {
+    m_initialObjectPending = requiresInitialData();
     if (distributionSession().getObjectAcquisitionMethod() == "PULL") initPullObjectIngesters();
 }
 

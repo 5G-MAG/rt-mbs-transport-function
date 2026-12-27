@@ -189,6 +189,7 @@ Packet::Packet(const Packet &other)
     ,m_encapsulatedUdpOffset(other.m_encapsulatedUdpOffset)
     ,m_encapsulatedPayloadOffset(other.m_encapsulatedPayloadOffset)
     ,m_fragmentOffset(other.m_fragmentOffset)
+    ,m_destinationPort(other.m_destinationPort)
     ,m_moreFragments(other.m_moreFragments)
     ,m_haveEncapsulation(other.m_haveEncapsulation)
     ,m_originalIfc(other.m_originalIfc)
@@ -208,6 +209,7 @@ Packet::Packet(Packet &&other)
     ,m_encapsulatedUdpOffset(other.m_encapsulatedUdpOffset)
     ,m_encapsulatedPayloadOffset(other.m_encapsulatedPayloadOffset)
     ,m_fragmentOffset(other.m_fragmentOffset)
+    ,m_destinationPort(other.m_destinationPort)
     ,m_moreFragments(other.m_moreFragments)
     ,m_haveEncapsulation(other.m_haveEncapsulation)
     ,m_originalIfc(other.m_originalIfc)
@@ -227,6 +229,7 @@ Packet &Packet::operator=(const Packet &other)
     m_encapsulatedUdpOffset = other.m_encapsulatedUdpOffset;
     m_encapsulatedPayloadOffset = other.m_encapsulatedPayloadOffset;
     m_fragmentOffset = other.m_fragmentOffset;
+    m_destinationPort = other.m_destinationPort;
     m_moreFragments = other.m_moreFragments;
     m_haveEncapsulation = other.m_haveEncapsulation;
     m_originalIfc = other.m_originalIfc;
@@ -246,6 +249,7 @@ Packet &Packet::operator=(Packet &&other)
     m_encapsulatedUdpOffset = other.m_encapsulatedUdpOffset;
     m_encapsulatedPayloadOffset = other.m_encapsulatedPayloadOffset;
     m_fragmentOffset = other.m_fragmentOffset;
+    m_destinationPort = other.m_destinationPort;
     m_moreFragments = other.m_moreFragments;
     m_haveEncapsulation = other.m_haveEncapsulation;
     m_originalIfc = other.m_originalIfc;
@@ -256,6 +260,18 @@ Packet &Packet::operator=(Packet &&other)
     return *this;
 }
 
+Packet Packet::withPayload(const uint8_t *data, size_t length) const
+{
+    Packet result(data, length, m_haveEncapsulation);
+    result.m_originalIfc = m_originalIfc;
+    result.m_originalSourceAddress = m_originalSourceAddress;
+    result.m_originalSourceAddressLen = m_originalSourceAddressLen;
+    result.m_originalDestinationAddress = m_originalDestinationAddress;
+    result.m_originalDestinationAddressLen = m_originalDestinationAddressLen;
+    result.m_destinationPort = m_destinationPort;
+    return result;
+}
+
 bool Packet::operator==(const Packet &other) const
 {
     return m_fragmentOffset == other.m_fragmentOffset && m_packet == other.m_packet;
@@ -263,7 +279,7 @@ bool Packet::operator==(const Packet &other) const
 
 bool Packet::setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t source_port,
                                       struct in_addr *dest_address, in_port_t dest_port,
-                                      uint8_t ttl, bool do_not_fragment)
+                                      uint8_t ttl, bool do_not_fragment, uint8_t tos)
 {
     size_t payload_start = m_payloadOffset;
     if (m_haveEncapsulation) {
@@ -279,7 +295,7 @@ bool Packet::setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t 
     struct iphdr *ip = reinterpret_cast<struct iphdr*>(m_packet.data() + m_encapsulatedIpOffset);
     ip->version = 4;
     ip->ihl = static_cast<uint8_t>(sizeof(iphdr)/4);
-    ip->tos = 0;
+    ip->tos = tos;
     ip->id = 0;
     ip->frag_off = htons(do_not_fragment?0x4000:0);
     ip->ttl = ttl;
@@ -314,7 +330,7 @@ bool Packet::setEncapsulatedUdpHeader(struct in_addr *source_address, in_port_t 
 
 bool Packet::setEncapsulatedUdpHeader(struct in6_addr *source_address, in_port_t source_port,
                                       struct in6_addr *dest_address, in_port_t dest_port,
-                                      uint8_t ttl)
+                                      uint8_t ttl, uint8_t traffic_class)
 {
     size_t payload_start = m_payloadOffset;
     if (m_haveEncapsulation) {
@@ -328,7 +344,7 @@ bool Packet::setEncapsulatedUdpHeader(struct in6_addr *source_address, in_port_t
     m_haveEncapsulation = true;
 
     struct ip6_hdr *ip = reinterpret_cast<struct ip6_hdr*>(m_packet.data() + m_encapsulatedIpOffset);
-    ip->ip6_vfc = 0x60; // version = 6, tc top bits = 0
+    ip->ip6_flow = htonl((6u << 28) | (static_cast<uint32_t>(traffic_class) << 20)); // version = 6, the traffic class, flow label = 0
     ip->ip6_nxt = IPPROTO_UDP;
     ip->ip6_hlim = ttl;
     ip->ip6_src = *source_address;
@@ -517,7 +533,9 @@ Packet &Packet::recalculateEncapsulatedSizesAndChecksums()
         ip4->check = checksum(ip4, sizeof(iphdr));
     } else if (ip4->version == 6) {
         struct ip6_hdr *ip6 = reinterpret_cast<struct ip6_hdr*>(ip4);
-        ip6->ip6_plen = htons(m_payloadEndOffset - m_encapsulatedIpOffset);
+        // The Payload Length of the IPv6 header is the rest of the packet after that header, which does not have the 40 octets of the header in it.
+        // Basis: RFC 8200, section 3.
+        ip6->ip6_plen = htons(static_cast<uint16_t>(m_payloadEndOffset - m_encapsulatedIpOffset - sizeof(ip6_hdr)));
     }
     return *this;
 }

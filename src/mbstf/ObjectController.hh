@@ -20,6 +20,7 @@
 #include "Controller.hh"
 #include "ObjectStore.hh"
 #include "ObjectPackager.hh"
+#include "RepairForwarder.hh"
 #include "Subscriber.hh"
 
 MBSTF_NAMESPACE_START
@@ -42,6 +43,7 @@ public:
         ,m_packager()
         ,m_nextId(1)
         ,m_consecutiveIngestFailures(0)
+        ,m_initialObjectPending(false)
     { subscribeTo({"ObjectAdded"}, *objectStore()); };
     ObjectController(const ObjectController &) = delete;
     ObjectController(ObjectController &&) = delete;
@@ -76,11 +78,19 @@ public:
 
     virtual void processEvent(Event &event, SubscriptionService &event_service);
 
-    /** Keep an object that has been sent for the co-located MBS AS, which hosts it for unicast Object Repair (TS 26.517 V19.2.0 clause 10.2.3).
-     *  Does nothing when the MBS AS is not running or the object is not one it hosts. */
+    /** Keep an object that has been sent for the co-located MBS AS, which hosts it for unicast Object Repair (TS 26.517 V19.2.0 clause 10.2.3), and
+     *  publish it to the ingest endpoint of the MBS AS that the Distribution Session names (objRepairIngestBaseUrl).
+     *  Does nothing for an MBS AS that is not running or not named, or for an object that the MBS AS does not host. */
     void retainForRepair(const std::string &object_id);
 
     virtual std::string nextObjectId();
+
+    /** Sends an object in the FLUTE session of the Distribution Session, in-band with the objects that the session distributes and apart from its object list or
+     *  manifest: the carrier of the metadata units that TS 26.346 has sent in-band (an updated Session Description, an updated Associated Delivery Procedure
+     *  Description). The object is not kept in the object store. A newer version of the same Content-Location is sent as a new transmission object.
+     *  Basis: 3GPP TS 26.346 V19.3.0, clause 9.3.7.3.
+     *  @return false when this controller has no FLUTE transmitter running (the session is not ACTIVE) or its operating mode has none for such an object. */
+    virtual bool sendInBandObject(const std::shared_ptr<ObjectStore::Object> &object) { (void)object; return false; }
 
     const std::optional<std::string> &getObjectDistributionBaseUrl() const;
 
@@ -98,6 +108,10 @@ public:
 
     virtual void establishInactiveInputs(); /* Inactive state for DistSession */
     virtual void establishActiveInputs();   /* Established state for DistSession */
+    /** Whether the session is held back from ESTABLISHED until the first object it pulls has been ingested.
+     *
+     * True for the PULL acquisition method with objects to pull, when mbstf.objectSessionRequiresInitialObject is set. */
+    virtual bool requiresInitialData() const override;
     virtual void activateOutput();          /* Active state for DistSession */
     virtual void deactivateOutput();        /* Deactivating state for DistSession */
     virtual void flushPackagerQueue();      /* Ensure there are no objects queued for packaging */
@@ -138,6 +152,8 @@ private:
     std::shared_ptr<ObjectPackager> m_packager;
     std::atomic_int m_nextId;
     int m_consecutiveIngestFailures;
+    std::atomic_bool m_initialObjectPending; //< the first object of the pull is still to be ingested (see requiresInitialData())
+    RepairForwarder m_repairForwarder; //< publishes the ingested objects to the MBS AS of objRepairIngestBaseUrl; its thread starts with the first one
 };
 
 MBSTF_NAMESPACE_STOP

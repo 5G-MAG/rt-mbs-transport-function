@@ -42,6 +42,7 @@ MBSTF_NAMESPACE_START
 
 class DistributionSession;
 class Open5GSEvent;
+class Open5GSSBIRequest;
 class Open5GSTimer;
 class TimerFunc;
 
@@ -97,6 +98,17 @@ public:
 
     bool processClientResponse(const Open5GSEvent &event);
 
+    /** Whether the answer of a receiver to a notification says that the subscription is no longer valid: "400 Bad Request" with the application
+     * error RESOURCE_CONTEXT_NOT_FOUND, or "404 Not Found" with the application error SUBSCRIPTION_NOT_FOUND, the cause being that of the
+     * ProblemDetails in @p content.
+     */
+    static bool answerEndsSubscription(int status, const std::string &content);
+
+    /** Remove this subscription from its Distribution Session, as an expired one is removed: by an event that the event thread handles, so that
+     * the subscription may be destroyed by it.
+     */
+    void terminate() const;
+
     /** Send the pending events for a session that is about to be deleted
      * The subscription goes with the session, so the notification travels on a client of its own, which is released
      * when the answer arrives (discardFinalNotificationResponse()).
@@ -110,6 +122,15 @@ public:
 
     /** Release what is still held for notifications sent for deleted sessions (at shutdown) */
     static void releaseFinalNotifications();
+
+    /** The 3gpp-Sbi-Callback type of the notification that this MBSTF sends: Nmbstf_DistSession_statusNotification */
+    static const char *callbackType();
+
+    /** The POST request that carries a status notification to @p uri, with @p body (StatusNotifyReqData as JSON)
+     * All the notifications of the MBSTF are built here: the first one of a subscription, the one that follows a redirection and the
+     * final one of a deleted session.
+     */
+    static std::shared_ptr<Open5GSSBIRequest> newStatusNotifyRequest(const std::string &uri, const std::string &body);
 
 private:
     void _setEventFlags();

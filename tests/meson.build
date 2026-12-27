@@ -37,6 +37,21 @@ test('test_object_list_packager',
 #test_object_store = executable('testObjectStore', 'test_ObjectStore.cc', test_source_object_store, install:false, include_directories:[libmbstf_libinc, libinc])
 #test('run_test_object_store', executable('testObjectStore'))
 
+# manifestRepetitionRate(): the manifest of a streaming Distribution Session is repeated when nothing is configured, see the test's own file comment.
+test('test_manifest_repetition_default',
+    executable('testManifestRepetitionDefault', 'test_7dc5f779ed32_manifest_repetition_default.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# DistributionSessionSubscription::newStatusNotifyRequest(): the 3gpp-Sbi-Callback header of a status notification, see the test's own file comment.
+test('test_status_notify_callback_header',
+    executable('testStatusNotifyCallbackHeader', 'test_b0fd40ee24e8_96c98403eb43_status_notify_callback_header.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# The Nmbstf-distsession API of the real open5gs-mbstfd: the JSON body of a request has at most 16 million octets, see the test's own file comment.
+test('test_json_body_limit',
+    executable('testJsonBodyLimit', 'test_1279e15560da_json_body_limit.cc', install:false, dependencies : [dependency('libcurl', required: true)]),
+    args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
 test('test_push_object_ingester',
     executable('testPushObjectIngester', 'test_PushObjectIngester.cc', test_source_push_object_ingester, install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 600, protocol: 'exitcode')
@@ -85,7 +100,7 @@ test('test_mbs_as_response',
 
 curl_dep_for_tests = dependency('libcurl', required: true)
 test('test_mbs_as_server',
-    executable('testMbsAsServer', 'test_MbsAsServer.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+    executable('testMbsAsServer', ['test_MbsAsServer.cc', mbstf_app_self_standalone], install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
 
 test('test_tls_daemon',
@@ -133,3 +148,240 @@ test('test_push_ingest_server_header',
 test('test_push_ingest_endpoint_tls',
     executable('testPushIngestEndpointTls', 'test_4ed483cc0a65_b1d5cc3eaac6_push_ingest_endpoint_tls.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests]),
     args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# ObjectCarouselPackager and ObjectListPackager (collection): the FDT describes every object of the carousel or collection, see the test's own file comment.
+test('test_fdt_retention',
+    executable('testFdtRetention', 'test_6346aba7a2f9_1fb54b48174e_fdt_retention.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Packet Distribution Method: the dscpMarking of a Distribution Session marks the IP header of the packet proxy and the packets sent to the tunnel, see the test's own file comment.
+test('test_dscp_marking_packet_session',
+    executable('testDscpMarkingPacketSession', 'test_9172573cfbe5_dscp_marking_packet_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Packet Distribution Method: the FEC stage of the packet pipeline adds the MBMS FEC scheme (TS 26.346 clause 8.2.2) in proxy and forward-only mode, see the test's own file comment.
+test('test_packet_fec_stage',
+    executable('testPacketFecStage', 'test_cd1e27bf947d_packet_fec_stage.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Packet Distribution Method: a Packet Distribution Session with fecInformation sends FEC source packets and FEC repair packets from the Nmb2 request to the tunnel, see the test's own file comment.
+test('test_packet_fec_daemon',
+    executable('testPacketFecDaemon', 'test_cd1e27bf947d_packet_fec_daemon.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads'), boost_dep, rt_libflute_dep, libuuid_dep])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object Distribution Method: the dscpMarking of a Distribution Session marks the packets that the FLUTE Transmitter of the carousel and list packagers sends, see the test's own file comment.
+test('test_dscp_marking_object_session',
+    executable('testDscpMarkingObjectSession', 'test_9172573cfbe5_dscp_marking_object_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 180, protocol: 'exitcode')
+
+# Segment streaming operating mode: the availability start and end time of an object are worked out from the reception of its first byte, see the test's own file comment.
+test('test_streaming_availability_times',
+    executable('testStreamingAvailabilityTimes', 'test_45b011288537_20cb20d979e8_streaming_availability_times.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep, dependency('libmicrohttpd', required: true), dependency('libcurl', required: true)])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Segment streaming operating mode: an explicit object manifest as the object list, see the test's own file comment.
+test('test_streaming_object_manifest',
+    executable('testStreamingObjectManifest', 'test_f2807d7aa7d1_streaming_object_manifest.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep, dependency('libmicrohttpd', required: true), dependency('libcurl', required: true)])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Segment streaming operating mode: an HLS playlist as the Application Service Entry Point, see the test's own file comment.
+test('test_hls_entry_point',
+    executable('testHlsEntryPoint', 'test_1dc7d89cc553_d65b7c8a4d9e_hls_entry_point.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Segment streaming operating mode: an object that cannot reach the client by its availability start time is reported, see the test's own file comment.
+test('test_availability_start_delivery',
+    executable('testAvailabilityStartDelivery', 'test_37ae5c4c16e8_availability_start_delivery.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# open5gs-mbstfd with the oauth2 section: the Nmbstf-distsession API accepts a request without an access token unless told to require one, then checks the token
+# (signature, issuer, expiry, audience, the scope of the API) and answers 401 or 403 as TS 29.500 clause 6.7.3 says, see the test's own file comment.
+test('test_access_token_at_nmbstf_distsession',
+    executable('testAccessTokenAtNmbstfDistsession', 'test_500cee196976_fddd8d47ca06_access_token_at_nmbstf_distsession.cc', install:false, dependencies : [dependency('openssl'), dependency('libcurl')]),
+    args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object Distribution Method: the tunnel endpoint of the MB-UPF may have an IPv6 address alone, see the test's own file comment.
+test('test_mbupf_tunnel_address_ipv6_object_session',
+    executable('testMbUpfTunAddrIpv6ObjectSession', 'test_2f47db13a5f6_mbUpfTunAddr_ipv6_object_session.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Nmbstf-distsession notifications: a subscription that its receiver does not know is ended (TS 29.500 clause 6.2.3), see the test's own file comment.
+test('test_notification_receiver_unknown_subscription',
+    executable('testNotificationReceiverUnknownSubscription', 'test_b0fd40ee24e8_notification_receiver_unknown_subscription.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# The co-located MBS AS hosts a time service: GET /time answers the current UTC date and time as an xs:dateTime, see the test's own file comment.
+test('test_mbs_as_time_service',
+    executable('testMbsAsTimeService', ['test_4366faedc989_32446092d092_mbs_as_time_service.cc', mbstf_app_self_standalone], install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Segment streaming operating mode: the objects of a DASH MPD are dated with the configured distribution offset and clean-up time, see the test's own file comment.
+test('test_dash_availability_times',
+    executable('testDashAvailabilityTimes', 'test_45b011288537_20cb20d979e8_37ae5c4c16e8_dash_availability_times.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Nmbstf-distsession: a request that fails with an exception no handler caught is answered with 500 and a cause (TS 29.500 clause 5.2.7.2), see the test's own file comment.
+test('test_server_failure_causes',
+    executable('testServerFailureCauses', 'test_1279e15560da_server_failure_causes.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# Nmbstf-distsession: the limits that turn requests away when the MBSTF would be overloaded, 503 and 429 (TS 29.500 clauses 5.2.7.2 and 6.4.2.1), see the test's own file comment.
+test('test_overload_limits',
+    executable('testOverloadLimits', 'test_1279e15560da_overload_limits.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# ObjectManifestHandler::update(): the earliestFetchTime and latestFetchTime of a replacement object manifest hold for the objects it keeps (TS 26.517 clause 6.1.2, TS 26.502 clause 4.5.10), see the test's own file comment.
+test('test_fetch_time_replacement',
+    executable('testFetchTimeReplacement', 'test_b1f75a5f9f19_9c6729c5d621_a05c96a4c3f5_736f84341bf6_fetch_time_replacement.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('libcurl', required: true)])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# DistributionSessionSubscription: the expiryTime of a status subscription is read whatever its time zone offset (TS 29.581 clause 6.1.6.2.10), see the test's own file comment.
+test('test_subscription_expiry_time_offset',
+    executable('testSubscriptionExpiryTimeOffset', 'test_b85ba2867961_subscription_expiry_time_offset.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# DistributionSessionSubscription: the JSON Patch (IETF RFC 6902) of a status subscription has the six operations and applies as a whole (TS 29.581 clause 6.1.3.5.3.2), see the test's own file comment.
+test('test_subscription_json_patch',
+    executable('testSubscriptionJsonPatch', 'test_36bca0a20456_subscription_json_patch.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# Object Distribution Method, pull: the session is reported ESTABLISHED only once its first object has been ingested, when the operator asks for it (TS 26.502 clause 5.3, step 13 and NOTE 2), see the test's own file comment.
+test('test_established_after_initial_object',
+    executable('testEstablishedAfterInitialObject', 'test_33cb49a5a6b8_established_after_initial_object.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_initial_object_daemon',
+    executable('testInitialObjectDaemon', 'test_33cb49a5a6b8_initial_object_daemon.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# PacketIngester on the loopback interface: the unicast tunnel and the source-specific multicast ingest of the Packet Distribution Method (TS 23.247 clause 6.7), see the test's own file comment.
+test('test_packet_ingester_loopback',
+    executable('testPacketIngesterLoopback', 'test_85d35146f446_packet_ingester_loopback.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# Nmbstf-distsession: a request that the operator has moved to another MBSTF instance is answered 307 or 308 with the Location, the 3gpp-Sbi-Target-Nf-Id header and a RedirectResponse (TS 29.581 clauses 5.2.2 and 6.1.10), see the test's own file comment.
+test('test_redirect_response',
+    executable('testRedirectResponse', 'test_62a201bbbb9b_7cc5160914c9_cce73607f3c6_2513e3a1c08d_redirect_response.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object Distribution Method, repair: the MBSTF publishes the objects it ingests to the ingest endpoint of the MBS AS that objRepairIngestBaseUrl names (push-based ingest at MBS-12, TS 26.502 clause 4.3.4 and TS 29.581 clause 6.1.6.2.5), see the test's own file comment.
+test('test_repair_ingest_push',
+    executable('testRepairIngestPush', 'test_f03a40022abb_d7e1c207a655_4584f82784f8_cd43d93691fc_repair_ingest_push.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object Distribution Method, repair: the MBSTF assigns the endpoint from which an MBS AS that ingests by pull fetches the objects (Object repair exposure base URL, TS 26.502 clauses 4.3.4 and 5.3, TS 29.581 clause 6.1.6.2.5), see the test's own file comment.
+test('test_repair_exposure',
+    executable('testRepairExposure', 'test_6851aaca7745_c0455609191b_3cfe47e2d50b_66c89fcee768_eed84d37f556_repair_exposure.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object repair, push-based ingest: the MBS AS server of the MBSTF takes the objects that an MBSTF publishes to it with PUT or POST (TS 26.502 clause 4.3.4), see the test's own file comment.
+test('test_mbs_as_ingest_endpoint',
+    executable('testMbsAsIngestEndpoint', 'test_f03a40022abb_mbs_as_ingest_endpoint.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object repair, pull-based ingest: the MBS AS server of the MBSTF fetches the objects it does not hold from an endpoint of the MBSTF and caches them (TS 26.502 clause 4.3.4), see the test's own file comment.
+test('test_mbs_as_pull',
+    executable('testMbsAsPull', 'test_eed84d37f556_mbs_as_pull.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads')])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The MBS AS as an entity of its own (TS 26.502 clauses 4.3.1 and 4.3.4): open5gs-mbsasd takes publications, fetches objects and serves byte ranges without the MBSTF, see the test's own file comment.
+test('test_mbsasd_standalone',
+    executable('testMbsAsdStandalone', 'test_ac7a8e5b6943_standalone_mbs_as.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads')])
+    ,args : [mbsasd_exe, meson.project_build_root() / 'src' / 'mbstf' / 'mbsasd.yaml'], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Object repair: the MBS AS redirects repair requests to the Session Description of a broadcast/multicast repair session when the operator's thresholds are met (TS 26.346 clauses 9.3.7.1 and 9.3.7.3), see the test's own file comment.
+test('test_repair_broadcast_redirect',
+    executable('testRepairBroadcastRedirect', 'test_5d9ff15cc40a_255676dc688c_8da9040ce5ba_ad3f7658010b_repair_broadcast_redirect.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Nmbstf-distsession: the success response to a PATCH is 200 with the representation or 204 with no content, as the operator sets (mbstf.updateResponse), and the Location of a created Distribution Session is the URI of the API, see the test's own file comment.
+test('test_distsession_update_response_and_location',
+    executable('testDistSessionUpdateResponseAndLocation', 'test_d61d0c96f7e3_fca1d7ab2cd4_distsession_update_response_and_location.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Segment streaming operating mode: one Application Service Entry Point, taken with its Content-Type from the object that is pushed or pulled, see the test's own file comment.
+test('test_entry_point_content_type',
+    executable('testEntryPointContentType', 'test_17de911b5185_entry_point_content_type.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('threads')])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# Nmbstf-distsession: a request whose Content-Length is not the length of its content is answered 411 INCORRECT_LENGTH by the HTTP/2 server of the SBI library (TS 29.500 clauses 5.2.7.1 and 5.2.7.2), see the test's own file comment.
+python3_for_tests = find_program('python3', required: true)
+test('test_content_length_411',
+    python3_for_tests, args : [files('test_1279e15560da_6bbed8ba3a0c_ca87499b09d2_content_length_411.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The Client Credentials Assertion of a request to the Nmbstf-distsession API: the verification and the causes of TS 29.500 clause 6.7.5.2, see the test's own file comment.
+test('test_client_credentials_assertion',
+    executable('testClientCredentialsAssertion', 'test_1279e15560da_client_credentials_assertion.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl')])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_client_credentials_at_nmbstf_distsession',
+    executable('testClientCredentialsAtNmbstfDistsession', 'test_1279e15560da_client_credentials_at_nmbstf_distsession.cc', install:false, dependencies : [dependency('openssl'), dependency('libcurl')])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The causes NF_FAILOVER and NF_SERVICE_FAILOVER (mbstf.unavailable), see the test's own file comment.
+test('test_unavailable_nf_and_services',
+    executable('testUnavailableNfAndServices', 'test_1279e15560da_unavailable_nf_and_services.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_unavailable_at_nmbstf_distsession',
+    executable('testUnavailableAtNmbstfDistsession', 'test_1279e15560da_unavailable_at_nmbstf_distsession.cc', install:false, dependencies : [dependency('libcurl')])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The limits of the NF as a whole, 429 NF_CONGESTION_RISK and 503 NF_CONGESTION (mbstf.maxNfRequestRate, mbstf.maxResources), see the test's own file comment.
+test('test_nf_overload_limits',
+    executable('testNfOverloadLimits', 'test_1279e15560da_nf_overload_limits.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, curl_dep_for_tests])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# A metadata unit (an updated Session Description, an updated Associated Delivery Procedure Description) is sent in-band as a file in the FLUTE session (TS 26.346 clause 9.3.7.3), see the test's own file comment.
+test('test_in_band_metadata',
+    executable('testInBandMetadata', 'test_3194f883acdc_fa8442653463_de8633785b8c_in_band_metadata.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The Retry-After header field of the 429 and 503 answers that turn a request away for an overload (TS 29.500 clauses 6.4.2.2 and 6.4.2.3), see the test's own file comment.
+test('test_retry_after',
+    executable('testRetryAfter', 'test_1279e15560da_retry_after.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The 400 INVALID_QUERY_PARAM for a query parameter that the API does not have (TS 29.500 clause 5.2.9), see the test's own file comment.
+test('test_unsupported_query_parameters',
+    executable('testUnsupportedQueryParameters', 'test_1279e15560da_unsupported_query_parameters.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The objects of a Distribution Session are sent as DCFs protected with the MTK of mbstf.objectProtection, and the FDT Instance in a DCF of its own (TS 33.246 clause 6.6.3.2),
+# see the tests' own file comments.
+test('test_object_protection_rules',
+    executable('testObjectProtectionRules', 'test_07e4c5643a83_object_protection_rules.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_object_protection',
+    executable('testObjectProtection', 'test_07e4c5643a83_object_protection.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# What the MBS AS hosts of an object that is sent protected with the MTK is the DCF that the session carries, see the test's own file comment.
+test('test_repair_of_protected_object',
+    executable('testRepairOfProtectedObject', 'test_07e4c5643a83_repair_of_protected_object.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl', required: true)])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# The MBSTF makes the MTK and the MIKEY message that carries it, which the MBSF reads from the in-band carrier (TS 33.501 clause W.4.1.2), and the streaming data of a Packet Distribution
+# Session is protected with SRTP and SRTCP under the MTK (TS 33.246 clause 6.6.2), see the tests' own file comments.
+test('test_mikey_mtk_message',
+    executable('testMikeyMtkMessage', 'test_07e4c5643a83_mikey_mtk_message.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl', required: true)])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_srtp',
+    executable('testSrtp', 'test_07e4c5643a83_srtp.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl', required: true)])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_encapsulated_udp',
+    executable('testEncapsulatedUdp', 'test_07e4c5643a83_encapsulated_udp.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_srtp_daemon',
+    executable('testSrtpDaemon', 'test_07e4c5643a83_srtp_daemon.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+test('test_mtk_generation',
+    executable('testMtkGeneration', 'test_07e4c5643a83_mtk_generation.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# A 503 or a 429 of a server that the MBSTF accesses (the origin it pulls from, the consumer it notifies) is not an answer to a request of the API: no INBOUND_SERVER_ERROR (502) arises, see the test's own file comment.
+test('test_inbound_server_errors',
+    executable('testInboundServerErrors', 'test_1279e15560da_inbound_server_errors.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# A DELETE of a Distribution Session is answered at once while the pull of its objects waits for a slow origin, see the test's own file comment.
+test('test_delete_during_pull',
+    executable('testDeleteDuringPull', 'test_1279e15560da_delete_during_pull.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

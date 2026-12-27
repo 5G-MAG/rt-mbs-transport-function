@@ -24,6 +24,7 @@
 #include "ogs-proto.h"
 #include "ogs-sbi.h"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include "openapi/model/DistSessionState.h"
@@ -112,7 +113,8 @@ public:
     const SsmPort getSsmPort() const;
     uint64_t getTSI() const;
     const std::optional<std::shared_ptr<reftools::mbstf::TunnelAddress>> &getTunnel() const;
-    const std::optional<std::string> &getTunnelAddr() const;
+    /** The address of the tunnel endpoint of the MB-UPF as text: its IPv4 address, or its IPv6 address when it has no IPv4 one. */
+    std::optional<std::string> getTunnelAddr() const;
     in_port_t getTunnelPortNumber() const;
     uint32_t getRateLimit() const;
     std::optional<BitRate> getMbr() const;
@@ -120,12 +122,16 @@ public:
      *  FECConfig), unset when the create request did not carry it. */
     std::optional<std::shared_ptr<reftools::mbstf::FECConfig>> getFecInformation() const;
     const std::optional<std::string> &getObjectIngestBaseUrl() const;
+    /** ObjDistributionData.objRepairIngestBaseUrl, the ingest endpoint of the MBS AS that the ingested objects are published to (TS 29.581 clause 6.1.6.2.5). */
+    const std::optional<std::string> &getObjectRepairIngestBaseUrl() const;
     const std::string &getObjectAcquisitionMethod() const;
     void setObjectIngestBaseUrl(std::string ingestBaseUrl);
     const std::optional<std::string> &getObjectAcquisitionPushId() const;
     bool setObjectAcquisitionIdPush(std::optional<std::string> &id);
     const std::optional<std::string> &objectDistributionBaseUrl() const;
 
+    /** The number of Status Subscriptions that this Distribution Session holds. */
+    size_t subscriptionCount() const { return m_eventSubscriptions.size(); }
     const std::string &addSubscription(const std::shared_ptr<reftools::mbstf::DistSessionSubscription> &dist_session_susbc);
     const std::string &addSubscription(fiveg_mag_reftools::CJson &json, bool as_request=true);
     const DistributionSessionSubscription &getSubscription(const std::string &subscription_id) const;
@@ -135,6 +141,14 @@ public:
     const DistributionSessionEvents &eventTimestamps() const { return m_eventTimestamps; };
 
     void haveEmptyQueue();
+
+    /** The initial data of the session's ingest has arrived (the first object of an Object Distribution Session, the first packet of a Packet one).
+     *
+     * Called by the controller of a session that is not reported ESTABLISHED until then (Controller::requiresInitialData()), from the thread that
+     * ingested the data. Reports DATA_INGEST_SESSION_ESTABLISHED, and has the session go on to the state that was requested for it once the event
+     * loop is free. Does nothing when the session was not waiting for the data.
+     */
+    void initialDataIngested();
 
     /** Report SESSION_DEACTIVATED before the session is deleted, if it is active
      * The subscriptions go with the session, so the report is sent now rather than queued.
@@ -218,6 +232,17 @@ private:
     void _apiSubscriptionCreate(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                 const std::optional<NfServer::InterfaceMetadata> &api,
                                 const NfServer::AppMetadata &app_meta);
+    /** POST .../dist-sessions/{distSessionRef}/in-band-metadata: the carrier of a metadata unit (an updated Session Description, an updated Associated Delivery
+     *  Procedure Description) that the MBSTF sends as a file in the FLUTE session of the Distribution Session. The Content-Type of the request is the media type of
+     *  the file, its Content-Location the URL that identifies the file in the FLUTE session, and its content the file. */
+    void _apiInBandMetadataCreate(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
+                                  const std::optional<NfServer::InterfaceMetadata> &api,
+                                  const NfServer::AppMetadata &app_meta);
+    /** GET .../dist-sessions/{distSessionRef}/in-band-metadata: the MIKEY message (application/mikey) that carries the MTK that the MBSTF made (mbstf.objectProtection with an msk),
+     *  which the MBSF reads, with the MSK that it has, to get the MTK and its key identifier (TS 33.501 clause W.4.1.2). 404 when the MBSTF did not make the MTK. */
+    void _apiInBandMetadataGet(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
+                               const std::optional<NfServer::InterfaceMetadata> &api,
+                               const NfServer::AppMetadata &app_meta);
     void _apiSubscriptionDelete(const DistributionSessionSubscription &dist_sess_subsc,
                                 Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                 const std::optional<NfServer::InterfaceMetadata> &api,
@@ -236,6 +261,7 @@ private:
     std::shared_ptr<void> m_sharedIngestReservation; //!< PacketIngester::SharedLink, see sharedIngestReservation()
     std::map<std::string, DistributionSessionSubscription> m_eventSubscriptions;
     std::function<void(const Action&)> m_currentStateFunction;
+    std::atomic_bool m_awaitingInitialData; //!< in the ESTABLISHED state, but not yet reported so: see initialDataIngested()
     DistributionSessionEvents m_eventTimestamps;
     std::optional<std::string> m_subscriptionLocation;
 };

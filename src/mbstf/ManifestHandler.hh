@@ -63,6 +63,8 @@ public:
     virtual durn_type getDefaultDeadline() = 0;
     virtual bool update(const std::shared_ptr<ObjectStore::Object> &new_manifest) = 0;
     virtual void startedFetch(const PullObjectIngester::IngestItem &item) {};
+    /* Called when an object that is not the manifest itself has been ingested, for a handler that reads the objects it fetches (the media playlists of HLS). */
+    virtual void objectIngested(const std::shared_ptr<ObjectStore::Object> &object) {};
     virtual bool compressManifestOnSend() const { return false; };
     /* A fixed string naming the manifest type handled, the same pointer for every handler of a class,
        so types compare by pointer. Also for logging. */

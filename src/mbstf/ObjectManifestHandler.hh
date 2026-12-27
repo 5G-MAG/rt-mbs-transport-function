@@ -16,6 +16,7 @@
 #include <list>
 #include <optional>
 #include <string>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -72,6 +73,22 @@ public:
     const reftools::mbstf::ObjectManifest::ObjectsType &getObjects() const;
     std::list<std::shared_ptr<reftools::mbstf::Object> > getActiveObjects() const;
 
+    /** Set whether this handler serves a Distribution Session in OBJECT_STREAMING operating mode, where the objects of the manifest are the
+     *  object list of a segment stream. Not set by default.
+     *
+     *  In this mode the objects are distributed once and keepUpdatedInterval is ignored, an object that a replacement manifest no longer lists
+     *  is not taken out of the object store (it may be waiting to be sent), and each object that is fetched is given the distribution offset
+     *  and the clean-up time to work its availability start and end time out from the first byte received (an unset offset is an offset of
+     *  zero, an unset clean-up time gives no end time).
+     *
+     * @param object_streaming_mode Whether the Distribution Session is in OBJECT_STREAMING operating mode.
+     * @param distribution_offset The configured distribution offset.
+     * @param clean_up_time The configured clean-up time.
+     */
+    void objectStreamingMode(bool object_streaming_mode,
+                             const std::optional<std::chrono::milliseconds> &distribution_offset = std::nullopt,
+                             const std::optional<std::chrono::milliseconds> &clean_up_time = std::nullopt);
+
     double getRepetitionIntervalForUrl(const std::string &url) const;
     bool isObjectURLActive(const std::string &url) const;
     void finishRequest(const std::string &url);
@@ -102,6 +119,13 @@ private:
         bool updateCheck; ///< nextFetchTime is a check of an object that has been fetched for updates at its origin, not its first fetch
     };
 
+    /** Bring the first fetch of an object that a replacement manifest keeps in line with the earliestFetchTime and latestFetchTime that the
+     *  replacement gives it: an object that has not been fetched, nor is being fetched, is fetched when its entry now says, and an object
+     *  that was left out of the schedule because its latestFetchTime had passed is put back into it when the replacement moves that time on.
+     *  The caller holds m_objectManifestMutex.
+     */
+    void rescheduleFirstFetch(const std::shared_ptr<reftools::mbstf::Object> &object);
+
     std::string generateUUID();
 
     /** The keepUpdatedInterval of an object of the manifest that the MBSTF acts on, in seconds, if there is one. */
@@ -116,7 +140,12 @@ private:
     std::unique_ptr<std::recursive_mutex> m_objectManifestMutex;
     reftools::mbstf::ObjectManifest  m_objectManifest;
     std::map<reftools::mbstf::Object*, ObjectMetadataCache> m_objectMetadataCache;
+    /// The objects of the manifest that were left out of m_objectMetadataCache because their latestFetchTime had passed, and have not been fetched.
+    std::set<const reftools::mbstf::Object*> m_notScheduled;
     std::shared_ptr<ObjectStore::Object> m_manifestFile;
+    bool m_objectStreamingMode;
+    std::optional<std::chrono::milliseconds> m_distributionOffset;
+    std::optional<std::chrono::milliseconds> m_cleanUpTime;
     bool m_refreshManifest;
     bool m_objectCollectionMode;
 };

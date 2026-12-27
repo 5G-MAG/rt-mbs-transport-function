@@ -39,6 +39,8 @@
 #include "common.hh"
 #include "App.hh"
 #include "Context.hh"
+#include "EncapsulatedUdp.hh"
+#include "ObjectProtection.hh"
 #include "Packet.hh"
 #include "PacketProcessing.hh"
 #include "ThreadedWorker.hh"
@@ -341,6 +343,7 @@ PacketIngester::PacketIngester(PacketIngester &&other, std::unique_lock<std::rec
     ,m_remoteAddr(std::move(other.m_remoteAddr))
     ,m_worker()
     ,m_sharedLink(std::move(other.m_sharedLink))
+    ,m_firstPacket(std::move(other.m_firstPacket))
 {
     //ogs_debug("Move constructor");
     other.stopWorker();
@@ -376,6 +379,7 @@ PacketIngester &PacketIngester::operator=(PacketIngester &&other)
     m_localAddr = std::move(other.m_localAddr);
     m_remoteAddr = std::move(other.m_remoteAddr);
     m_sharedLink = std::move(other.m_sharedLink);
+    m_firstPacket = std::move(other.m_firstPacket);
     if (m_sharedLink) {
         std::lock_guard<std::recursive_mutex> lock(m_sharedLink->mtx);
         m_sharedLink->ingester = this;
@@ -395,6 +399,45 @@ bool PacketIngester::processEvent(const std::shared_ptr<PacketEvent> &event)
         sendICMPNeedSmallerMTU(too_large_event->expectedMTU(), packet);
     }
     return false;
+}
+
+void PacketIngester::onFirstPacket(std::function<void()> callback)
+{
+    if (!m_firstPacket) {
+        if (!callback) return;
+        m_firstPacket = std::make_shared<FirstPacketHook>();
+    }
+    std::lock_guard<std::mutex> lock(m_firstPacket->mtx);
+    m_firstPacket->callback = std::move(callback);
+}
+
+void PacketIngester::handOn(Packet &packet)
+{
+    /* The RTP and RTCP packets of a streaming service are protected with SRTP and SRTCP under the MTK, before any FEC is applied to them (which goes beneath SRTP). A packet that is neither is sent as it is.
+       In a session that takes IP packets the payload of the UDP datagram of the packet is the one that is protected, and the packet is given the lengths and checksums that its new payload needs.
+       Basis: 3GPP TS 33.246 V19.0.0, clause 6.6.2.1. */
+    if (const auto sender = objectprotection::srtpSender()) {
+        if (!m_encapsulatedPackets) {
+            const Packet::DataView payload(packet.payload());
+            if (auto octets = sender->protect(payload.data(), payload.size())) packet = packet.withPayload(octets->data(), octets->size());
+        } else {
+            const Packet::DataView whole(packet.payload());
+            if (const auto where = encapudp::locate(whole.data(), whole.size())) {
+                if (auto octets = sender->protect(whole.data() + where->payloadOffset, where->payloadLength)) {
+                    if (const auto rewritten = encapudp::withPayload(whole.data(), whole.size(), *where, octets->data(), octets->size())) packet = packet.withPayload(rewritten->data(), rewritten->size());
+                }
+            }
+        }
+    }
+    sendPacket(packet);
+    const std::shared_ptr<FirstPacketHook> hook = m_firstPacket;
+    if (!hook) return;
+    std::function<void()> callback;
+    {
+        std::lock_guard<std::mutex> lock(hook->mtx);
+        callback.swap(hook->callback);
+    }
+    if (callback) callback();
 }
 
 bool PacketIngester::start()
@@ -470,7 +513,7 @@ void PacketIngester::deliverShared(struct msghdr &msg, size_t bytes)
 {
     msg.msg_iov->iov_len = bytes;
     Packet pkt{&msg, m_localAddr, m_encapsulatedPackets};
-    sendPacket(pkt);
+    handOn(pkt);
 }
 
 void PacketIngester::leaveShared()
@@ -600,7 +643,7 @@ bool PacketIngester::startWorker()
                         //ogs_debug("Packet matches expected source, sending onward");
                         msg.msg_iov->iov_len = bytes;
                         Packet pkt{&msg, m_localAddr, m_encapsulatedPackets};
-                        sendPacket(pkt);
+                        handOn(pkt);
                     } else {
                         char buf[INET6_ADDRSTRLEN + 6];
                         if (inet_sockaddr_to_str(from_sa, buf, sizeof(buf))) {

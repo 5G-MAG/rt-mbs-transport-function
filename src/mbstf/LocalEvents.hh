@@ -32,7 +32,8 @@ public:
         RELEASE_SUBSCRIPTION_SVC,
         SUBSCRIPTION_EXPIRED,
         NOTIFICATION_RETRY,
-        DEACTIVATE_SESSION
+        DEACTIVATE_SESSION,
+        INITIAL_DATA_INGESTED
     } LocalEventIds;
 
     static const char *getEventName(Open5GSEvent &event) {
@@ -42,6 +43,7 @@ public:
         if (event.id() == SUBSCRIPTION_EXPIRED) return "SUBSCRIPTION_EXPIRED";
         if (event.id() == NOTIFICATION_RETRY) return "NOTIFICATION_RETRY";
         if (event.id() == DEACTIVATE_SESSION) return "DEACTIVATE_SESSION";
+        if (event.id() == INITIAL_DATA_INGESTED) return "INITIAL_DATA_INGESTED";
         return "Unknown event";
     };
 };

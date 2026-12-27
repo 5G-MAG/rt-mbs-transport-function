@@ -126,6 +126,20 @@ inline bool tagListMatches(std::string_view list, std::string_view etag, bool st
 
 }  // namespace detail
 
+/** The answer that sends a client to the repair session: 302 with the URI of the Session Description in the Location, and the Session Description
+ * as the entity body when the operator gives it. */
+inline Reply redirectToRepairSession(const std::string &location, const std::optional<std::string> &session_description)
+{
+    Reply reply;
+    reply.status = 302;
+    reply.headers.emplace_back("Location", location);
+    if (session_description) {
+        reply.headers.emplace_back("Content-Type", "application/sdp");
+        reply.body.assign(session_description->begin(), session_description->end());
+    }
+    return reply;
+}
+
 /** Answer a request for an object.
  *
  * \param method    the request method. GET and HEAD are answered as one: a server that sends the body of a HEAD request is stopped by the

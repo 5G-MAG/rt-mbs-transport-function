@@ -197,7 +197,21 @@ sbi:
 #     manifestRepetitionRate: 10s
 #     manifestRepetitionRate: 10000ms
 #
-# o If this is omitted from the configuration then the manifest will not be repeated automatically
+# o If this is omitted from the configuration then the manifest is repeated every 5 seconds, the repeat interval of the FDT Instance
+#   of rt-libflute. A value of 0 switches the repetition off.
+#
+# <Segment streaming times>
+#   manifestHandler:
+#      distributionOffset: 2s
+#      cleanUpTime: 5m
+#
+# o An object of a streaming Distribution Session whose availability is not signalled in a presentation manifest (the objects of an HLS
+#   playlist, the objects of an object manifest) is available to the MBS Client from the reception of the first byte of the object at the
+#   MBSTF plus the distributionOffset, and is no longer available from the reception of the first byte plus the cleanUpTime. They give
+#   the File@Expires and the Cache-Control@Expires of the object in the FDT. The format is that of manifestRepetitionRate.
+#   An object of a DASH MPD has the availability start and end times that the MPD gives it, unless distributionOffset or cleanUpTime is set: distributionOffset is then added
+#   to its start time (or to its first byte if that is later), and cleanUpTime gives the end of a media segment.
+#   Omitting distributionOffset is an offset of zero, and omitting cleanUpTime gives the objects no end of availability.
 #
 # <DASH Manifest Handler streaming options>
 #   dashManifestHandler:
@@ -211,6 +225,20 @@ sbi:
 #   If the MPD specifies an update period less than the repetition period then that will be used as the resend time. If the MPD
 #   update period is greater than the repetition period then the MPD will be repeated at the given interval until the update
 #   period elapses, at which point the MPD will be refetched and sent.
+#
+# <HLS Manifest Handler streaming options>
+#   hlsManifestHandler:
+#     playlistRepetitionRate: 2500ms
+#
+# o An HLS playlist (a master playlist or a media playlist, media type application/vnd.apple.mpegurl or one of its older spellings) may
+#   be the Application Service Entry Point of a Distribution Session in the OBJECT_STREAMING operating mode. The media playlists, the
+#   media initialisation sections (EXT-X-MAP) and the session data that it refers to are sent in the session and sent again at the
+#   playlistRepetitionRate, which overrides the global MBSTF streaming manifestRepetitionRate option and takes the same format. A live
+#   media playlist is fetched again about once per target duration (or sooner when the repetition rate is shorter) to find the media
+#   segments that it has added. The media segments are sent once each. The keys of encrypted content (EXT-X-KEY) are not sent, and the
+#   partial segments of Low-Latency HLS are not sent separately: a segment is sent whole once the playlist lists it.
+#   As HLS gives no availability times, the objects are dated with the distributionOffset and cleanUpTime options above, the cleanUpTime
+#   applying to the media segments only.
 #
 # <Path MTU>
 #   pathMtu: 1500
@@ -232,6 +260,14 @@ mbstf:
     distSessionAPI:
       - addr: 127.0.0.62
         port: 7777
+    # OAuth 2.0 access tokens (TS 33.501 clause 13.4.1, TS 29.500 clause 6.7.3, TS 29.581 clause 6.1.9). Off unless set. With require_token the MBSTF rejects a
+    # request to the Nmbstf-distsession API that has no valid access token, with 401 (no token or an invalid one) or 403 (not the audience, or the scope
+    # nmbstf-distsession is missing) and the WWW-Authenticate challenge. It checks the ES256 signature with the public key (or the certificate) of the NRF, a
+    # PEM file, and stops at start if it is set to require a token and the key cannot be used. The check is that of the Open5GS SBI library, the NRF's too.
+    #oauth2:
+    #  require_token: true
+    #  issuer: 5a0e0d8a-0000-4000-8000-000000000001                   # the NF instance id of the NRF
+    #  issuer_public_key: @sysconfdir@/open5gs/oauth2/nrf-ec-public.pem
     # Unicast packet ingest (the Packet Distribution Method; any UDP payload, not only RTP). With port 0 each Distribution Session listens on an
     # ephemeral port of its own. With a non-zero port, one socket on that address and port serves every unicast
     # session, and the sessions are told apart by the source address and port of the Application Provider's tunnel
@@ -261,10 +297,37 @@ mbstf:
     # receive intact (TS 26.517 clause 10). An object is served at {base URL}/{Distribution Session id}/{path of the object}. The MBS AS is only
     # started when this entry is present, and only the first entry is used; the entry takes no "advertise" name. It listens on this address and
     # port, so give it a port (not 0). The MBSF announces the base URL to the clients: set mbsf.objectRepairParameters.objectRepairBaseLocator to
-    # "http://{address}:{port}" of this entry and mbsf.objectRepairParameters.hostedBy to mbstf.
+    # "http://{address}:{port}" of this entry and mbsf.objectRepairParameters.hostedBy to mbstf. An MBS AS that is not co-located with the MBSTF (for
+    # instance in the domain of the MBS Application Provider) is the same server as a process of its own, open5gs-mbsasd, configured by mbsasd.yaml.
     #mbsAs:
     #  - addr: 127.0.0.68
     #    port: 8889
+    # Push-based ingest at the MBS AS of this MBSTF (TS 26.502 clause 4.3.4, MBS-12): an MBS AS ingests the objects of a Distribution Session by push
+    # when the MBSTF publishes them to it, and mbsAsIngest lets this MBS AS (mbsAs above, which has to be configured) take them. An MBSTF publishes
+    # an object with PUT (or POST) at {base URL}/{Distribution Session id}/{path of the object}, with the media type of the object as Content-Type and
+    # the entity tag of the object as ETag when the publisher gives one (the MBSTF does not send one); the object is then served there. 201 answers a new object and 204 one that was replaced, 413 an object
+    # beyond repairMaxOctetsPerSession, 403 a client that allowFrom does not name. Not set: the MBS AS takes no publication (a PUT or POST is
+    # answered 405). allowFrom is required, as whoever can publish changes what the repair clients are given: the IP addresses, or prefixes
+    # such as 10.0.0.0/8 or 2001:db8::/32, of the clients that may publish; give the address of the MBSTF that publishes, not a wider range. The
+    # session that is to be ingested names this base URL as its objRepairIngestBaseUrl in the request to create it.
+    #mbsAsIngest:
+    #  allowFrom:
+    #    - 192.0.2.10
+    # Pull-based ingest by the MBS AS of this MBSTF (TS 26.502 clause 4.3.4, MBS-12): the MBS AS "behaves as a reverse proxy and may cache the objects".
+    # With mbsAsPull an object that this MBS AS (mbsAs above, which has to be configured) does not hold is fetched from an endpoint of an MBSTF, kept
+    # as every object is kept (repairRetentionSeconds, repairMaxOctetsPerSession), and served; the next request for it is not passed on. The MBS AS is
+    # configured with the endpoint at MBS-9, which the specification does not define, so it is given here: origin is the base URL of an MBS AS server
+    # of an MBSTF (its repairExposureBaseUrl, or the address of its mbsAs), from which the object of a Distribution Session is fetched at
+    # {origin}/{Distribution Session id}/{path of the object}; sessions gives a Distribution Session an endpoint of its own, baseUrl, which is the
+    # objRepairExpBaseUrl that the MBSTF answered with for it (it ends with the id of the session) and to which the path of the object is appended.
+    # An MBSTF that answers 404 is answered 404, one that does not answer within timeoutSeconds (default 10) 504, and any other failure 502. Not set:
+    # nothing is fetched. A server that pulls serves each connection on a thread of its own, and closes an idle connection after a minute.
+    #mbsAsPull:
+    #  origin: http://mbstf.example.org:8889
+    #  timeoutSeconds: 10
+    #  sessions:
+    #    - distSessionId: 3e3dc3fb-0677-42a3-86c6-bc44e3544b01
+    #      baseUrl: http://mbstf2.example.org:8889/3e3dc3fb-0677-42a3-86c6-bc44e3544b01
     # TLS (TS 26.517 clause 8.2.1.1: "TLS [24] shall be supported on these interfaces"). Add a tls block to the entry to serve HTTPS, and only
     # HTTPS, on that port: "pem" is the file of the certificate (followed by any intermediates), "key" the file of its private key, and
     # "password" the password of the key if it is encrypted. A block whose files cannot be used (unreadable, a directory, empty, not PEM, a key that is not the
@@ -285,12 +348,131 @@ mbstf:
     # drops its oldest objects first, after which a request for such an object is answered 404.
     #repairRetentionSeconds: 3600
     #repairMaxOctetsPerSession: 536870912
+    # An MBS AS that is not co-located with the MBSTF ingests the objects of a Distribution Session by push (TS 26.502 clause 4.3.4, MBS-12) when the
+    # session carries objRepairIngestBaseUrl (TS 29.581 clause 6.1.6.2.5): the MBSTF publishes each object that it ingests to that base URL followed by
+    # the repair path of the object, with the media type of the object as the Content-Type, and repeats a publication that fails for a reason that can
+    # pass (no connection, 408, 429, 5xx) after 1, 2 and 4 seconds. The specification does not name the HTTP method; repairIngestMethod is PUT (default,
+    # as the push of objects at Nmb8 in TS 26.502 Annex B.2.2) or POST. Any other value stops the MBSTF at start. The certificates that are trusted for
+    # an https ingest base URL are those of tlsCaFile.
+    #repairIngestMethod: PUT
+    # An MBS AS that is not co-located with the MBSTF can also ingest by pull (TS 26.502 clause 4.3.4, MBS-12): it fetches the objects from the MBS AS
+    # server of this MBSTF (mbstf.mbsAs above, which has to be configured), at {base URL}/{Distribution Session id}/{path of the object}.
+    # The base URL at which that MBS AS reaches the server is returned to the MBSF as objRepairExpBaseUrl, followed by the Distribution Session id, in
+    # the answer to the create request of an object Distribution Session that carries no objRepairIngestBaseUrl (the two are mutually exclusive).
+    # Not set: it is "http://{host}:{port}" of mbsAs ("https" when mbsAs has a tls block); an mbsAs with a wildcard address (0.0.0.0 or ::) has none
+    # to give, and then no endpoint is assigned. repairExposureBaseUrl says another base URL when the MBS AS reaches the server by a different
+    # address or name, for instance behind a proxy or a NAT.
+    #repairExposureBaseUrl: http://mbstf.example.org:8889
+    # FEC of a Packet Distribution Session (TS 26.346 clauses 8.2.2 and 8B.5.1, TS 26.502 clause B.3.2): a session whose fecInformation names the MBMS FEC
+    # scheme (fecScheme urn:ietf:rmt:fec:encoding:1; any other scheme is refused with 400) is sent as FEC source packets (the UDP payload followed by the
+    # Source FEC Payload ID) with FEC repair packets, in proxy mode and in forward-only mode. A source block is completed, and its repair packets sent,
+    # when the next payload would not fit, when sourceBlockMilliseconds (default 1000) have passed since its first payload, or when the session stops;
+    # fecOverHead of the session is the proportion of repair symbols to source symbols, in per cent. The specification leaves these values to the sender,
+    # and the receivers have to be given the first three in the Session Description (the FEC Object Transmission Information, TS 26.346 clause 8.2.2.14):
+    # symbolSize T in octets (default 512), maxSourceBlockLength MSBL in symbols (default 1000, 4 to 8191) and repairPort, the destination UDP port of the
+    # repair packets, which has to be a port of its own (default: the port next to the port of the flow, so 5001 for 5000, and 65534 for 65535).
+    #packetFec:
+    #  symbolSize: 512
+    #  maxSourceBlockLength: 1000
+    #  sourceBlockMilliseconds: 1000
+    #  repairPort: 5001
+    # Redirection of object repair to a broadcast/multicast repair session (TS 26.346 clauses 9.3.7.1 and 9.3.7.3). How a repair server decides to do
+    # it is left open by the specification, so nothing is redirected unless this block is present. requests repair requests (GET) for objects of one
+    # Distribution Session within windowSeconds (default 60) make the MBS AS answer the requests that follow, for windowSeconds, with 302 and the
+    # Location of the Session Description of the repair session: sessionDescriptionUri, that of the session that delivered the objects (the
+    # recommended choice) or of a repair session that you announce. sessions gives a Distribution Session a different repair session of its own. The
+    # Session Description itself is the body of the answer when sessionDescriptionFile names the file that holds it (as announced; the MBSTF does not
+    # write one: the service type and the TMGI are the MBSF's). The MBSTF does not send an object again by itself, so the session that is named has
+    # to carry the repair (a repeat of the delivery that is scheduled, or a session that you feed). Needs mbsAs.
+    #broadcastRepair:
+    #  requests: 20
+    #  windowSeconds: 60
+    #  sessionDescriptionUri: https://mbs.example.org/sd/service-1.sdp
+    #  sessionDescriptionFile: /etc/open5gs/mbstf/service-1.sdp
+    #  sessions:
+    #    - distSessionId: 3e3dc3fb-0677-42a3-86c6-bc44e3544b02
+    #      sessionDescriptionUri: https://mbs.example.org/sd/repair-2.sdp
+    # The MBS AS also hosts the time service of TS 26.502 clause 4.2.7, so that an MBS Client without NR SIB9 can synchronise its clock: a GET of
+    # {base URL}/time answers the current UTC date and time as an xs:dateTime (the scheme urn:mpeg:dash:utc:http-xsdate:2014 of TS 26.517 clause C.3,
+    # endpoint "http://{address}:{port}/time"). The time is that of the clock of the host. The clause requires the timing source of the MBS AS to be
+    # synchronised to the wallclock that NR SIB9 gives where both are offered, so keep the clock of the host to that wallclock (NTP or PTP on the host).
+    # The clients learn the endpoint from the MBSF (timeServiceEndpoints of the Time Synchronization Parameters, TS 26.517 clause 5.2.11).
+    # Limits that let the MBSTF turn requests of the Nmbstf-distsession API away when it would be overloaded (TS 29.500 clause 6.4.2.1). Neither is
+    # set by default, and then no request is turned away. maxDistributionSessions is the number of Distribution Sessions that the MBSTF holds at
+    # most: a request to create one more is answered 503 with the cause NF_SERVICE_CONGESTION. maxRequestRate is the number of requests of the API
+    # that are taken in a second at most (counted in windows of a second): a request over it is answered 429 with the cause NF_SERVICE_CONGESTION_RISK.
+    #maxDistributionSessions: 200
+    #maxRequestRate: 100
+    # The same two limits for the NF as a whole, with the causes of the NF (TS 29.500 table 5.2.7.2-1), and checked first: maxResources is the number of
+    # resources (Distribution Sessions and Status Subscriptions together) that the MBSTF holds at most, a request to create one more is answered 503 with the cause
+    # NF_CONGESTION; maxNfRequestRate is the number of requests of a second at most, a request over it is answered 429 with the cause NF_CONGESTION_RISK.
+    #maxResources: 400
+    #maxNfRequestRate: 200
+    # The NF, or its service, that is out of service: a request is answered 500 with the cause NF_FAILOVER (the whole NF: nf) or NF_SERVICE_FAILOVER (the service:
+    # nmbstf-distsession), so that the consumer selects another instance (TS 29.500 table 5.2.7.2-1). Names are separated by a comma or a blank. Not set by default.
+    #unavailable: nf
+    # The seconds that a consumer is told to wait after a request was turned away for an overload (the Retry-After header field of the 429 and 503 answers, TS 29.500 clauses 6.4.2.2
+    # and 6.4.2.3). A 429 says 1, the second of the window that the rate limits count in, when this is not set; a 503 says nothing, as the NF has nothing to estimate its recovery from.
+    #retryAfter: 30
+    # What a GET (a safe method) with a query parameter gets, the API having none: ignore (the default), the parameter being left out of the request, or reject, a 400 with the cause
+    # INVALID_QUERY_PARAM. A POST, PATCH or DELETE with a query parameter is rejected whatever this says (TS 29.500 clause 5.2.9).
+    #unsupportedQueryParameters: ignore
+    # The MBMS Traffic Key (MTK) that protects the objects of the Distribution Sessions (TS 33.246 clause 6.6.3, applied to MBS by TS 33.501 clause W.4.2): each object
+    # is sent as an OMA DRM DCF of minor version 2 encrypted and signed with keys derived from the MTK (RFC 3830 clause 4.1.3), and the FDT Instance in a DCF of its
+    # own, each with the key info box (OMABCASTKeyInfoBox, KeyIDType 3GPP MBMS) that names the MTK. The MBSTF takes the MTK from here because the interaction between the MBSSF and the MBSTF is not defined (TS 26.502 clause 4.3.4A); the MIKEY message that
+    # delivers the MTK to the UEs is sent with the in-band carrier of the Distribution Session (POST .../in-band-metadata, application/mikey). To change the key
+    # edit the values and restart the MBSTF. The streaming data of a Packet Distribution Session (RTP, RTCP) is protected with SRTP and SRTCP under the MTK when there is a salt. Not set by
+    # default: the objects and the packets are sent as they are.
+    #objectProtection:
+    #  keyDomainId: 130062         # Key Domain ID (MCC || MNC), 3 octets in hexadecimal
+    #  mskId: 00010002             # MSK ID, 4 octets: Key Group part and Key Number part, neither zero
+    #  mtkId: 7                    # MTK ID, 1 to 65534
+    #  mtk: 000102030405060708090a0b0c0d0e0f      # the MTK, 16 octets in hexadecimal; or, instead of it,
+    #  msk: 202122232425262728292a2b2c2d2e2f      # the MSK, 16 octets: the MBSTF then makes the MTK itself, at start (TS 33.501 clause W.4.1.2), and the MBSF reads it from the
+    #                                             # MIKEY message that GET .../in-band-metadata gives, which is protected with this MSK
+    #  csbId: 16909060             # CSB ID of the MIKEY message that delivers the MTK (made at random when the MTK is made by the MBSTF and none is given)
+    #  salt: 808182838485868788898a8b8c8d   # the master salt of SRTP, 14 octets: with it the streaming data of a Packet Distribution Session is protected with SRTP (made with the MTK)
+    #  srtpRocRate: 1              # R of the RCC integrity transform of SRTP (RFC 4771), 1 to 65535: the ROC is in the tag of the packets whose sequence number is a multiple of R
+    #  mikeyRand: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   # the MIKEY-RAND that was sent with the MSK, 16 octets or more
+    #  keyIssuerUrl: https://mbssf.example/keys   # optional: the URL that a UE asks for the keys, the KeyIssuerURL of the key info box of the DCFs
+    # The certificates that a Client Credentials Assertion (the 3gpp-Sbi-Client-Credentials header, TS 29.500 clause 6.7.5) is verified against: a PEM file with the
+    # certificate authorities. A request with an assertion that does not verify is answered 403 with the cause CCA_VERIFICATION_FAILURE (SOURCE_NF_CCA_VERIFICATION_FAILURE
+    # for the source NF assertion; TOKEN_CCA_MISMATCH and TOKEN_SOURCE_NF_CCA_MISMATCH when the access token names another consumer or source NF). Without it an
+    # assertion cannot be verified and is answered as one that fails. A request with no assertion is not affected.
+    #clientCredentialsTrustAnchors: @sysconfdir@/open5gs/tls/cca-trust-anchors.pem
+    # The answer to the update (PATCH) of a Distribution Session that succeeded: 200 with the updated representation (the default), or 204 with no content.
+    # The specification gives both outcomes and no condition for either (TS 29.581 clause 5.2.2.3.1). A consumer can ask for the other in a request with the
+    # Prefer header field (RFC 7240): return=minimal for the 204, return=representation for the 200; the answer then has Preference-Applied.
+    #updateResponse: 200
+    # Requests that the MBSTF answers with a redirection to another MBSTF service instance (307 Temporary Redirect, or 308 Permanent Redirect with
+    # permanent: true), with the same request URI at the target as the Location, the 3gpp-Sbi-Target-Nf-Id header that names nfInstanceId, which every target has
+    # (nfServiceInstanceId, when given, follows it in the header), and a RedirectResponse as the content (TS 29.581 clauses 5.2.2 and 6.1.10). The specification
+    # gives no condition on which an MBSTF redirects, so nothing is redirected unless it is named here. create: new Distribution Sessions (the POST
+    # on the collection) are sent to the target, for instance to drain this MBSTF. sessions: every request on the named Distribution Session and on
+    # its subscriptions is sent to the target, whether or not this MBSTF holds the session. apiRoot is the scheme, authority and deployment path of
+    # the target (no query or fragment).
+    #redirect:
+    #  create:
+    #    apiRoot: https://mbstf-two.example.com:7777
+    #    nfInstanceId: 54804518-4191-46b3-955c-ac631f953ed8
+    #    nfServiceInstanceId: nmbstf-distsession-2
+    #    permanent: false
+    #  sessions:
+    #    - distSessionId: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+    #      apiRoot: https://mbstf-two.example.com:7777
     # The earliest File@Expires announced in the FDT, counted from when an object is sent. An origin that
     # sends an object already expired (Cache-Control max-age below Age) would otherwise have it announced
     # expired, and the MBS Client would not cache it. A carousel object is announced for at least twice its
     # repetition interval, and never for less than this. The availability end time still caps an object
     # that has one.
     minimumObjectExpiry: 10s
+    # Whether an Object Distribution Session that pulls its objects (objAcquisitionMethod PULL) is reported ESTABLISHED (DATA_INGEST_SESSION_ESTABLISHED)
+    # only once the first object it pulls has been ingested. A first object that cannot be fetched is reported as DATA_INGEST_FAILURE, and the session
+    # then stays INACTIVE (TS 26.502 clause 5.3, step 13 and its NOTE 2). Off by default: the session is ESTABLISHED as the ingest is started.
+    #objectSessionRequiresInitialObject: false
+    # Whether a Packet Distribution Session is reported ESTABLISHED (DATA_INGEST_SESSION_ESTABLISHED) only once the first packet has been received through
+    # its ingest tunnel or multicast group (TS 26.502 clause 4.6.1, NOTE). Off by default: the session is ESTABLISHED as the ingest is started.
+    #packetSessionRequiresFirstPacket: false
     totalMaxBitRateSoftLimit: 1000 # 1Gbps
     #pathMtu: 1500
     consecutiveIngestFailuresBeforeDeactivate: 5

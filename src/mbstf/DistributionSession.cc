@@ -23,6 +23,7 @@
 #include "ogs-sbi.h"
 
 // standard template library includes
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <stdexcept>
@@ -31,12 +32,16 @@
 
 // App header includes
 #include "common.hh"
+#include "AdmissionControl.hh"
 #include "App.hh"
 #include "BitRate.hh"
 #include "Context.hh"
 #include "Controller.hh"
 #include "ControllerFactory.hh"
 #include "PacketIngester.hh"
+#include "RedirectControl.hh"
+#include "RepairExposure.hh"
+#include "RepairForwarder.hh"
 #include "utilities.hh"
 #include "DistributionSessionEvents.hh"
 #include "DistributionSessionNotificationEvent.hh"
@@ -46,8 +51,12 @@
 #include "MBSTFNetworkFunction.hh"
 #include "ModelParamsException.hh"
 #include "NfServer.hh"
+#include "ObjectController.hh"
 #include "ObjectIngester.hh"
 #include "ObjectPackager.hh"
+#include "ObjectProtection.hh"
+#include "PacketController.hh"
+#include "ObjectStore.hh"
 #include "Open5GSEvent.hh"
 #include "Open5GSSBIMessage.hh"
 #include "Open5GSSBIRequest.hh"
@@ -57,6 +66,7 @@
 #include "Open5GSTimer.hh"
 #include "Open5GSYamlDocument.hh"
 #include "Open5GSNetworkFunction.hh"
+#include "PacketMbmsFec.hh"
 #include "SsmPort.hh"
 #include "openapi/model/CreateReqData.h"
 #include "openapi/model/CreateRspData.h"
@@ -115,7 +125,17 @@ static void send_model_params_error(const ModelParamsException &err, Open5GSSBIS
 static void _validate(const std::shared_ptr<DistSession> &dist_session);
 static void _refuseFecOnPacketSession(const std::shared_ptr<DistSession> &dist_session);
 static void _refuseDistributionBaseUrlWithoutIngestBaseUrl(const std::shared_ptr<DistSession> &dist_session);
+static void _refuseUnusableRepairBaseUrls(const std::shared_ptr<DistSession> &dist_session);
+static void _assignRepairExposureBaseUrl(const std::shared_ptr<DistSession> &dist_session);
 static std::shared_ptr<void> _reserveSharedIngest(const std::shared_ptr<DistSession> &dist_session);
+/* The resources that the NF holds: its Distribution Sessions and the Status Subscriptions of them (mbstf.maxResources counts these). */
+static size_t resourcesHeld()
+{
+    size_t held = 0;
+    for (const auto &entry : App::self().context()->distributionSessions) held += 1 + entry.second->subscriptionCount();
+    return held;
+}
+
 static bool request_too_large(Open5GSSBIRequest &request, Open5GSSBIStream &stream, int path_segments,
                               Open5GSSBIMessage &message, const NfServer::AppMetadata &app_meta,
                               const std::optional<NfServer::InterfaceMetadata> &api);
@@ -133,6 +153,7 @@ DistributionSession::DistributionSession(CJson &json, bool as_request)
     ,m_controller()
     ,m_eventSubscriptions()
     ,m_currentStateFunction()
+    ,m_awaitingInitialData(false)
     ,m_eventTimestamps()
     ,m_subscriptionLocation()
 {
@@ -140,6 +161,7 @@ DistributionSession::DistributionSession(CJson &json, bool as_request)
     std::shared_ptr<DistSession> dist_session = m_createReqData->getDistSession();
 
     _validate(dist_session);
+    if (as_request) _assignRepairExposureBaseUrl(dist_session);
     /* Last of the checks that can refuse the session: nothing has been scheduled for it yet, so a refusal here leaves
        nothing behind. */
     m_sharedIngestReservation = _reserveSharedIngest(dist_session);
@@ -269,6 +291,28 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                     return true;
                 }
 
+                /* A request over the rate that the NF is set to take is turned away before any of it is read, with the cause of the NF.
+                   Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+                if (AdmissionControl::nfRequestRateExceeded(AdmissionControl::clock::now())) {
+                    static const char *err = "The number of requests of a second that the MBSTF takes is exceeded";
+                    ogs_error("%s", err);
+                    ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION_RISK, 0, message, app_meta,
+                                                           api, "Too Many Requests", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                           AdmissionControl::retryAfterOfRate()));
+                    return true;
+                }
+
+                /* A request over the configured rate is turned away before any of it is read.
+                   Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+                if (AdmissionControl::requestRateExceeded(AdmissionControl::clock::now())) {
+                    static const char *err = "The number of requests of a second that the Nmbstf-distsession service takes is exceeded";
+                    ogs_error("%s", err);
+                    ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_SERVICE_CONGESTION_RISK, 0, message, app_meta,
+                                                           api, "Too Many Requests", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                           AdmissionControl::retryAfterOfRate()));
+                    return true;
+                }
+
                 if (ptr_resource0) {
                     std::string resource0(ptr_resource0);
                     if (resource0 == "dist-sessions") {
@@ -297,6 +341,53 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                                                                   message, app_meta, api, "Not Implemented",
                                                                   "Method not supported by any resource of this API"));
                             return true;
+                        }
+
+                        /* An unsupported query parameter is rejected for a method that is not safe, and for a safe one as the configuration says; the API has none.
+                           Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.9. */
+                        if (queryparameters::rejectsQueryParameters(method, App::self().context()->rejectUnsupportedQueryParameters) &&
+                            request.ogsSBIRequest()->http.params && ogs_hash_count(request.ogsSBIRequest()->http.params) > 0) {
+                            std::vector<std::string> names;
+                            for (auto hi = ogs_hash_first(request.ogsSBIRequest()->http.params); hi; hi = ogs_hash_next(hi)) {
+                                names.emplace_back(reinterpret_cast<const char*>(ogs_hash_this_key(hi)));
+                            }
+                            std::sort(names.begin(), names.end());
+                            std::map<std::string, std::string> invalid_params;
+                            for (const std::string &name : names) invalid_params.emplace(name, "Unsupported query parameter");
+                            ogs_error("Unsupported query parameter [%s]", names.front().c_str());
+                            /* the features that the service supports, as it announced them to the NRF, are listed with the rejection */
+                            std::optional<fiveg_mag_reftools::CJson> problem_json;
+                            const ogs_sbi_nf_service_t *nf_service = (ogs_sbi_self() && ogs_sbi_self()->nf_instance)
+                                    ? ogs_sbi_nf_service_find_by_name(ogs_sbi_self()->nf_instance, OpenAPI_service_name_FromString(const_cast<char*>(message.serviceName()))) : nullptr;
+                            const std::optional<std::string> features(queryparameters::listedFeatures(nf_service ? nf_service->supported_features : nullptr));
+                            if (features) {
+                                problem_json = fiveg_mag_reftools::CJson::newObject();
+                                problem_json->set("supportedFeatures", fiveg_mag_reftools::CJson::newString(*features));
+                            }
+                            ogs_assert(true == NfServer::sendError(stream, ProblemCause::INVALID_QUERY_PARAM, 0, message, app_meta, api, std::nullopt,
+                                                                   "The request has a query parameter, and this API has none", problem_json, invalid_params));
+                            return true;
+                        }
+
+                        /* What the operator has moved to another MBSTF (mbstf.redirect) is redirected before the session is looked up.
+                           Basis: 3GPP TS 29.581 V19.3.0, clauses 5.2.2.2.1 and 6.1.10. */
+                        if (method != OGS_SBI_HTTP_METHOD_OPTIONS) {
+                            const char *redirect_resource1 = message.resourceComponent(1);
+                            std::optional<RedirectControl::Target> redirect;
+                            if (redirect_resource1) {
+                                redirect = RedirectControl::sessionTarget(redirect_resource1);
+                            } else if (method == OGS_SBI_HTTP_METHOD_POST) {
+                                redirect = RedirectControl::createTarget();
+                            }
+                            if (redirect) {
+                                std::ostringstream path;
+                                path << "/" << message.serviceName() << "/" << message.apiVersion();
+                                for (int i = 0; message.resourceComponent(i); i++) path << "/" << message.resourceComponent(i);
+                                ogs_info("Redirecting %s of %s to %s", method.c_str(), path.str().c_str(), redirect->apiRoot.c_str());
+                                ogs_assert(true == NfServer::sendRedirect(stream, redirect->statusCode(), redirect->location(path.str()),
+                                                                          redirect->targetNfIdHeader(), api, app_meta));
+                                return true;
+                            }
                         }
 
                         const char *ptr_resource1 = message.resourceComponent(1);
@@ -406,6 +497,18 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                                                                         std::nullopt, std::nullopt, std::nullopt,
                                                                         OGS_SBI_HTTP_METHOD_POST ", " OGS_SBI_HTTP_METHOD_OPTIONS));
                                         }
+                                    }
+                                } else if (subresource == "in-band-metadata") {
+                                    /* is .../dist-sessions/{distSessionRef}/in-band-metadata */
+                                    if (method == OGS_SBI_HTTP_METHOD_POST) {
+                                        dist_session->_apiInBandMetadataCreate(stream, message, request, api, app_meta);
+                                    } else if (method == OGS_SBI_HTTP_METHOD_GET) {
+                                        dist_session->_apiInBandMetadataGet(stream, message, request, api, app_meta);
+                                    } else {
+                                        std::string err = std::format("Distribution Session [{}] in-band-metadata: method [{}] not allowed for this resource", dist_session_id, method);
+                                        ogs_error("%s", err.c_str());
+                                        ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_METHOD_NOT_ALLOWED, 3, message, app_meta, api, std::nullopt, err,
+                                                                    std::nullopt, std::nullopt, std::nullopt, OGS_SBI_HTTP_METHOD_GET ", " OGS_SBI_HTTP_METHOD_POST));
                                     }
                                 } else {
                                     /* is .../dist-sessions/{distSessionRef}/??? */
@@ -545,6 +648,15 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
             }
             return true;
         }
+    case LocalEvents::INITIAL_DATA_INGESTED:
+        {
+            /* Pushed by initialDataIngested(); the session may have been deleted since. The event has been reported already, so what is left
+               is to go on to the state that was requested while the session waited for the object. */
+            std::unique_ptr<std::string> dist_session_id(reinterpret_cast<std::string*>(event.sbiData()));
+            const auto &dist_session = App::self().context()->findDistributionSession(*dist_session_id);
+            if (dist_session) dist_session->_transitionTo(dist_session->getState().getValue());
+            return true;
+        }
     case LocalEvents::SUBSCRIPTION_EXPIRED:
         {
             /* Pushed by a subscription's expiry timer (SubscriptionExpiryTimerFunc in
@@ -557,7 +669,7 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
             if (dist_session) {
                 try {
                     dist_session->removeSubscription(expired->second);
-                    ogs_debug("Removed expired subscription %s from Distribution Session %s",
+                    ogs_debug("Removed subscription %s (expired, or unknown to its receiver) from Distribution Session %s",
                               expired->second.c_str(), expired->first.c_str());
                 } catch (std::range_error &ex) {
                     /* already gone, e.g. deleted through the API before the timer fired */
@@ -593,6 +705,24 @@ void DistributionSession::requestInactive()
         App::self().ogsApp()->pushEvent(event);
     } catch (std::exception &ex) {
         ogs_error("Failed to push DEACTIVATE_SESSION event for Distribution Session %s: %s",
+                  distributionSessionId().c_str(), ex.what());
+    }
+}
+
+void DistributionSession::initialDataIngested()
+{
+    if (!m_awaitingInitialData.exchange(false)) return;
+    /* The ESTABLISHED state is reported as soon as the object is in, and not when the event loop gets to the rest: an ingest that ends with this
+       object (a list of one) may take the session to INACTIVE before then, and the state would never have been reported. */
+    ogs_info("Distribution Session %s: the initial data of the ingest has arrived, the session is ESTABLISHED", distributionSessionId().c_str());
+    _registerEvent(DistributionSessionEvents::DATA_INGEST_SESSION_ESTABLISHED);
+    std::shared_ptr<Open5GSEvent> event(new Open5GSEvent(new ogs_event_t));
+    event->ogsEvent()->id = LocalEvents::INITIAL_DATA_INGESTED;
+    event->setSbiData(new std::string(distributionSessionId()));
+    try {
+        App::self().ogsApp()->pushEvent(event);
+    } catch (std::exception &ex) {
+        ogs_error("Failed to push INITIAL_DATA_INGESTED event for Distribution Session %s: %s",
                   distributionSessionId().c_str(), ex.what());
     }
 }
@@ -655,17 +785,21 @@ const std::optional<std::shared_ptr<TunnelAddress>> &DistributionSession::getTun
     return dist_session->getMbUpfTunAddr();
 }
 
-const std::optional<std::string> &DistributionSession::getTunnelAddr() const
+std::optional<std::string> DistributionSession::getTunnelAddr() const
 {
     std::shared_ptr<CreateReqData> create_req_data = distributionSessionReqData();
     std::shared_ptr<DistSession> dist_session = create_req_data->getDistSession();
     std::optional<std::shared_ptr<TunnelAddress> > mb_upf_tun_addr = dist_session->getMbUpfTunAddr();
     if (mb_upf_tun_addr.has_value()) {
-        return mb_upf_tun_addr.value()->getIpv4Addr();
+        // A tunnel endpoint that has only an IPv6 address is still a tunnel endpoint: the object methods send through it as the packet methods do.
+        // Basis: 3GPP TS 29.571 V19.8.0, clause 5.2.4.22.
+        const auto &ipv4_addr = mb_upf_tun_addr.value()->getIpv4Addr();
+        if (ipv4_addr) return ipv4_addr;
+        const auto &ipv6_addr = mb_upf_tun_addr.value()->getIpv6Addr();
+        if (ipv6_addr && ipv6_addr.value()) return *ipv6_addr.value();
     }
 
-    static const std::optional<std::string> empty = std::nullopt;
-    return empty;
+    return std::nullopt;
 }
 
 in_port_t DistributionSession::getTunnelPortNumber() const
@@ -729,6 +863,13 @@ const std::optional<std::string> &DistributionSession::getObjectIngestBaseUrl() 
         static const std::optional<std::string> null_value = std::nullopt;
         return null_value;
     }
+}
+
+const std::optional<std::string> &DistributionSession::getObjectRepairIngestBaseUrl() const
+{
+    static const std::optional<std::string> null_value = std::nullopt;
+    const std::shared_ptr<ObjDistributionData> object_distribution_data = get_object_distribution_data(*this);
+    return object_distribution_data ? object_distribution_data->getObjRepairIngestBaseUrl() : null_value;
 }
 
 const std::string &DistributionSession::getObjectAcquisitionMethod() const
@@ -936,6 +1077,21 @@ DistributionSession &DistributionSession::distributionSessionReqData(const std::
         ex.addInvalidParameter(err.parameter, err.what());
     }
 
+    try {
+        _refuseUnusableRepairBaseUrls(new_dist_session);
+    } catch (ModelException &err) {
+        ex.addInvalidParameter(err.parameter, err.what());
+    }
+
+    /* The MBSTF assigns the Object repair exposure base URL, so an update can take it away but not give it another value.
+       Basis: 3GPP TS 26.502 V19.6.0, clause 4.5.6. */
+    if (new_obj_distribution_data && new_obj_distribution_data.value()->getObjRepairExpBaseUrl() &&
+        (!old_obj_distribution_data ||
+         new_obj_distribution_data.value()->getObjRepairExpBaseUrl() != old_obj_distribution_data.value()->getObjRepairExpBaseUrl())) {
+        ex.addInvalidParameter("distSession.objDistributionData.objRepairExpBaseUrl",
+                               "Cannot change objRepairExpBaseUrl: it is assigned by the MBSTF");
+    }
+
     /* upTrafficFlowInfo (transportSessionId, destination address and port) names the FLUTE session that has been
        announced for this Distribution Session. TS 29.581 V19.3.0 gives it only "Write-Only: true" and no clause says
        whether an update may change it; as for objDistributionOperatingMode above, a change is refused rather than
@@ -1088,6 +1244,7 @@ void DistributionSession::_inactiveState(const DistributionSession::Action &acti
     switch (action.getType()) {
     case Action::INIT_STATE:
         ogs_debug("DistributionSession(%p) entering INACTIVE state", this);
+        m_awaitingInitialData = false;
         m_controller->establishInactiveInputs();
         _registerEvent(DistributionSessionEvents::SESSION_DEACTIVATED);
         /* if we are not at the desired state, transition to the next */
@@ -1120,7 +1277,17 @@ void DistributionSession::_establishedState(const DistributionSession::Action &a
     switch (action.getType()) {
     case Action::INIT_STATE:
         ogs_debug("DistributionSession(%p) entering ESTABLISHED state", this);
-        m_controller->establishActiveInputs();
+        {
+            /* Success of the establishment may require the ingest of an initial object, so the state is not reported until the data is in.
+               Basis: 3GPP TS 26.502 V19.6.0, clause 5.3. Decided before the ingest starts, which can end before establishActiveInputs() returns. */
+            const bool await_initial_data = m_controller->requiresInitialData();
+            m_awaitingInitialData = await_initial_data;
+            m_controller->establishActiveInputs();
+            if (await_initial_data) {
+                /* Reported, and the requested state taken up, by initialDataIngested(). A failed ingest of the object takes the session back to INACTIVE. */
+                break;
+            }
+        }
         _registerEvent(DistributionSessionEvents::DATA_INGEST_SESSION_ESTABLISHED);
         if (getState().getValue() != DistSessionState::VAL_ESTABLISHED) _changeState(&DistributionSession::_activeState);
         break;
@@ -1135,6 +1302,8 @@ void DistributionSession::_establishedState(const DistributionSession::Action &a
             case DistSessionState::VAL_ESTABLISHED:
                 break;
             case DistSessionState::VAL_ACTIVE:
+                /* Not before the session has been reported ESTABLISHED: initialDataIngested() takes it up from there. */
+                if (m_awaitingInitialData) break;
                 /* Start ObjectPackager */
                 _changeState(&DistributionSession::_activeState);
                 break;
@@ -1250,6 +1419,26 @@ void DistributionSession::_apiSessionCreate(Open5GSSBIStream &stream, Open5GSSBI
                            const NfServer::AppMetadata &app_meta)
 {
     /* static method */
+    /* The MBSTF that holds as many resources as it is set to hold takes no more, whatever the kind.
+       Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+    if (AdmissionControl::resourceLimitReached(resourcesHeld())) {
+        static const char *err = "The MBSTF holds as many resources as it is set to hold";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION, 1, message, app_meta, api,
+                                                "Service Unavailable", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                AdmissionControl::retryAfter()));
+        return;
+    }
+    /* The MBSTF that holds as many Distribution Sessions as it is set to hold takes no more.
+       Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+    if (AdmissionControl::sessionLimitReached(App::self().context()->distributionSessions.size())) {
+        static const char *err = "The MBSTF holds as many Distribution Sessions as it is set to hold";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_SERVICE_CONGESTION, 1, message, app_meta, api,
+                                                "Service Unavailable", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                AdmissionControl::retryAfter()));
+        return;
+    }
     /* A body in a coding this NF cannot decode is refused before it is read, so the
        encoded octets never reach the JSON parser and get blamed on the document. */
     if (NfServer::refuseUnsupportedContentCoding(request, stream, 1, message, app_meta, api)) return;
@@ -1454,8 +1643,14 @@ void DistributionSession::_apiSessionPatch(Open5GSSBIStream &stream, Open5GSSBIM
         return;
     }
 
-    CJson rsp_json = distSessionJson();
-    std::string body(rsp_json.serialise());
+    /* The update succeeded: the 204 or the 200 with the representation, as the setting and the Prefer header field of the request say.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.3.1. */
+    const updateresponse::Answer answer(updateresponse::answer(App::self().context()->updateResponseStyle, request.headerValue("Prefer", std::string())));
+    std::string body;
+    if (answer.withContent) {
+        CJson rsp_json = distSessionJson();
+        body = rsp_json.serialise();
+    }
     ogs_debug("Generated JSON: %s", body.c_str());
     std::optional<std::string> rsp_content_type;
     if (!body.empty()) {
@@ -1465,7 +1660,10 @@ void DistributionSession::_apiSessionPatch(Open5GSSBIStream &stream, Open5GSSBIM
                                                                 hash().c_str(), App::self().context()->cacheControl.distMaxAge,
                                                                 std::nullopt, api, app_meta));
     ogs_assert(response);
-    NfServer::populateResponse(response, body, OGS_SBI_HTTP_STATUS_OK);
+    if (answer.preferenceApplied) {
+        ogs_sbi_header_set(response->ogsSBIResponse()->http.headers, "Preference-Applied", answer.preferenceApplied->c_str());
+    }
+    NfServer::populateResponse(response, body, answer.status);
     ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
 }
 
@@ -1503,6 +1701,16 @@ void DistributionSession::_apiSubscriptionCreate(Open5GSSBIStream &stream, Open5
                                 const std::optional<NfServer::InterfaceMetadata> &api,
                                 const NfServer::AppMetadata &app_meta)
 {
+    /* The MBSTF that holds as many resources as it is set to hold takes no more, whatever the kind.
+       Basis: 3GPP TS 29.500 V19.7.1, clause 6.4.2.1. */
+    if (AdmissionControl::resourceLimitReached(resourcesHeld())) {
+        static const char *err = "The MBSTF holds as many resources as it is set to hold";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, ProblemCause::NF_CONGESTION, 1, message, app_meta, api,
+                                                "Service Unavailable", err, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                                AdmissionControl::retryAfter()));
+        return;
+    }
     /* A body in a coding this NF cannot decode is refused before it is read, so the
        encoded octets never reach the JSON parser and get blamed on the document. */
     if (NfServer::refuseUnsupportedContentCoding(request, stream, 1, message, app_meta, api)) return;
@@ -1563,6 +1771,77 @@ void DistributionSession::_apiSubscriptionCreate(Open5GSSBIStream &stream, Open5
                                                                         std::nullopt, api, app_meta));
     ogs_assert(response);
     NfServer::populateResponse(response, rsp_body, OGS_SBI_HTTP_STATUS_CREATED);
+    ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
+}
+
+void DistributionSession::_apiInBandMetadataGet(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
+                                const std::optional<NfServer::InterfaceMetadata> &api,
+                                const NfServer::AppMetadata &app_meta)
+{
+    (void)request;
+    /* The MIKEY message that carries the MTK that the MBSTF made, for the MBSF that has the MSK it is protected with: the MTK and its key identifier are in it. The MBSF has no other way
+       to get them, and TS 26.502 does not define the interface. The message is that of a download service for an object session and that of a streaming service for a packet session.
+       Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
+    const bool streaming = dynamic_cast<PacketController*>(controller().get()) != nullptr;
+    const std::optional<std::vector<uint8_t>> mikey(objectprotection::mtkMessage(streaming));
+    if (!mikey) {
+        static const char *err = "The MBSTF has no MTK message to give: it did not make the MTK (mbstf.objectProtection needs an msk and no mtk for that)";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_NOT_FOUND, 3, message, app_meta, api, "Not Found", err));
+        return;
+    }
+    std::shared_ptr<Open5GSSBIResponse> response(NfServer::newResponse(std::nullopt, "application/mikey", std::nullopt, std::nullopt, 0, std::nullopt, api, app_meta));
+    ogs_assert(response);
+    response->headerSet("Content-Location", objectprotection::MTK_MESSAGE_LOCATION);
+    /* The message is binary and has zero octets, so it is copied by its length (populateResponse() copies a string up to its first zero octet). */
+    char *body = static_cast<char*>(ogs_malloc(mikey->size() + 1));
+    ogs_assert(body);
+    std::copy(mikey->begin(), mikey->end(), body);
+    body[mikey->size()] = '\0';
+    response->contentLength(mikey->size());
+    response->content(body);
+    response->status(OGS_SBI_HTTP_STATUS_OK);
+    ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
+}
+
+void DistributionSession::_apiInBandMetadataCreate(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
+                                const std::optional<NfServer::InterfaceMetadata> &api,
+                                const NfServer::AppMetadata &app_meta)
+{
+    /* A new version of the Session Description, or of the ADPD, is sent as a file of the FLUTE session, in-band of the download session.
+       Basis: 3GPP TS 26.346 V19.3.0, clause 9.3.7.3. */
+    if (NfServer::refuseUnsupportedContentCoding(request, stream, 3, message, app_meta, api)) return;
+    const std::string media_type(request.headerValue(OGS_SBI_CONTENT_TYPE, std::string()));
+    const std::string location(request.headerValue("Content-Location", std::string()));
+    if (media_type.empty() || location.empty() || request.contentLength() == 0 || !request.content()) {
+        static const char *err = "A metadata unit needs its Content-Type (the media type of the file), its Content-Location (the URL that identifies the file in the FLUTE session) and its content";
+        ogs_error("%s", err);
+        ogs_assert(true == NfServer::sendError(stream, ProblemCause::INVALID_MSG_FORMAT, 3, message, app_meta, api, "Bad Request", err));
+        return;
+    }
+    if (request_too_large(request, stream, 3, message, app_meta, api)) return;
+
+    ObjectController *object_controller = dynamic_cast<ObjectController*>(controller().get());
+    std::shared_ptr<ObjectStore::Object> object;
+    if (object_controller) {
+        const std::string content(request.content(), request.contentLength());
+        object = std::make_shared<ObjectStore::Object>(ObjectStore::ObjectData(content.begin(), content.end()),
+                                                       ObjectStore::Metadata("in-band:" + location, media_type, location, location, location, std::chrono::system_clock::now()));
+    }
+    /* A metadata unit is not data of the service and is not protected with the MTK, the MIKEY message that delivers the MTK least of all.
+       Basis: 3GPP TS 33.246 V19.0.0, clause 6.3.2.1A. */
+    if (object) objectprotection::sendUnprotected(object);
+    if (!object_controller || !object_controller->sendInBandObject(object)) {
+        std::string err = std::format("Distribution Session [{}] has no FLUTE session to send a metadata unit in: it is not ACTIVE, or its distribution method or operating mode sends none outside its object list", distributionSessionId());
+        ogs_error("%s", err.c_str());
+        ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_CONFLICT, 3, message, app_meta, api, "Conflict", err));
+        return;
+    }
+    ogs_info("Sent the metadata unit [%s] of type [%s] in-band of Distribution Session [%s]", location.c_str(), media_type.c_str(), distributionSessionId().c_str());
+
+    std::shared_ptr<Open5GSSBIResponse> response(NfServer::newResponse(std::nullopt, std::nullopt, std::nullopt, std::nullopt, 0, std::nullopt, api, app_meta));
+    ogs_assert(response);
+    NfServer::populateResponse(response, "", OGS_SBI_HTTP_STATUS_NO_CONTENT);
     ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
 }
 
@@ -1639,19 +1918,32 @@ static std::shared_ptr<ObjDistributionData> get_object_distribution_data(const D
 
 }
 
+// The largest JSON body that is taken when no maximum is configured.
+// Basis: 3GPP TS 29.501 V19.5.0, clause 6.2.
+static constexpr size_t kMaxJsonBodySize = 16000000;
+
+// The common cause list has no entry for the application error that 413 has, so it is registered here.
+// Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.7.2.
+static const ProblemCause &_maxJsonSizeExceeded()
+{
+    static const ProblemCause &cause = ProblemCause::registerCause(
+        "MAX_JSON_SIZE_EXCEEDED", OGS_SBI_HTTP_STATUS_PAYLOAD_TOO_LARGE, "Content Too Large",
+        "The request is rejected because the size of the JSON body exceeds the allowed maximum.");
+    return cause;
+}
+
 static bool request_too_large(Open5GSSBIRequest &request, Open5GSSBIStream &stream, int path_segments,
                               Open5GSSBIMessage &message, const NfServer::AppMetadata &app_meta,
                               const std::optional<NfServer::InterfaceMetadata> &api)
 {
-    const auto &max_size = App::self().context()->maxRequestBodySize;
-    if (!max_size || request.contentLength() <= *max_size) return false;
+    const size_t max_size = App::self().context()->maxRequestBodySize.value_or(kMaxJsonBodySize);
+    if (request.contentLength() <= max_size) return false;
 
     std::ostringstream err;
-    err << "Request body of " << request.contentLength() << " bytes exceeds the configured maximum of "
-        << *max_size << " bytes";
+    err << "Request body of " << request.contentLength() << " bytes exceeds the maximum of " << max_size << " bytes";
     ogs_error("%s", err.str().c_str());
-    ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_PAYLOAD_TOO_LARGE, path_segments, message,
-                                            app_meta, api, "Payload Too Large", err.str()));
+    ogs_assert(true == NfServer::sendError(stream, _maxJsonSizeExceeded(), path_segments, message, app_meta, api,
+                                            std::nullopt, err.str()));
     return true;
 }
 
@@ -1720,19 +2012,13 @@ static void send_model_params_error(const ModelParamsException &err, Open5GSSBIS
     ogs_error("%s: %s", log_prefix.c_str(), oss.str().c_str());
 }
 
-/* No FEC is applied to a Packet Distribution Session: the packet controllers' setPacketFEC() hooks are empty.
- * TS 29.581 V18.6.0 Table 6.1.6.2.2-1 defines fecInformation as an optional attribute, “Configuration for FEC information
- * added by the MBSTF to protect this MBS Distribution Session.”, and says nothing that withholds it from the Packet
- * Distribution Method, so this is a limit of this implementation and not a clause. A request that would be accepted and then
- * sent unprotected is refused instead, which lets the MBSF roll its own state back and report the failure to the MBS
- * Application Provider.
- */
+// A fecInformation that this MBSTF cannot apply to the packets is refused, so that the session is not sent unprotected: the MBMS FEC scheme is the one it applies.
+// Basis: 3GPP TS 26.346 V19.3.0, clause 8B.5.1.
 static void _refuseFecOnPacketSession(const std::shared_ptr<DistSession> &dist_session)
 {
-    if (dist_session->getPktDistributionData() && dist_session->getFecInformation()) {
-        throw ModelException("fecInformation is not supported with pktDistributionData: this MBSTF applies no FEC to a "
-                             "Packet Distribution Session", "DistributionSession", "distSession.fecInformation",
-                             ProblemCause::OPTIONAL_IE_INCORRECT);
+    const std::string problem = PacketMbmsFec::problemWithFecInformation(dist_session);
+    if (!problem.empty()) {
+        throw ModelException(problem, "DistributionSession", "distSession.fecInformation", ProblemCause::OPTIONAL_IE_INCORRECT);
     }
 }
 
@@ -1750,6 +2036,44 @@ static void _refuseDistributionBaseUrlWithoutIngestBaseUrl(const std::shared_ptr
         throw ModelException("objIngestBaseUrl must be present if objDistributionBaseUrl is present and objAcquisitionMethod is PULL",
                              "DistributionSession", "distSession.objDistributionData.objIngestBaseUrl",
                              ProblemCause::MANDATORY_IE_MISSING);
+    }
+}
+
+/* The two object repair base URLs are for different ways of feeding the MBS AS, so a session names at most one, and the ingest endpoint of the MBS AS is
+ * the URL that the objects are published to, so it has to be one. */
+static void _refuseUnusableRepairBaseUrls(const std::shared_ptr<DistSession> &dist_session)
+{
+    // Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.5, table 6.1.6.2.5-1 (NOTE 6), and 3GPP TS 29.500 V19.7.1, clause 5.2.7.2.
+    const auto &obj_distr_data = dist_session->getObjDistributionData();
+    if (!obj_distr_data || !obj_distr_data.value()) return;
+    const auto &data = obj_distr_data.value();
+    if (data->getObjRepairIngestBaseUrl() && data->getObjRepairExpBaseUrl()) {
+        throw ModelException("objRepairIngestBaseUrl and objRepairExpBaseUrl are mutually exclusive", "DistributionSession",
+                             "distSession.objDistributionData.objRepairIngestBaseUrl", ProblemCause::OPTIONAL_IE_INCORRECT);
+    }
+    if (data->getObjRepairIngestBaseUrl()) {
+        const std::string problem = RepairForwarder::baseUrlProblem(*data->getObjRepairIngestBaseUrl());
+        if (!problem.empty()) {
+            throw ModelException("objRepairIngestBaseUrl is not usable as the MBS AS ingest endpoint: " + problem, "DistributionSession",
+                                 "distSession.objDistributionData.objRepairIngestBaseUrl", ProblemCause::OPTIONAL_IE_INCORRECT);
+        }
+    }
+}
+
+/* An MBS AS outside the MBSTF that ingests by pull is told where to fetch the objects of the session from, unless the session names the endpoint that
+ * the objects are published to. A value that a request brings is not the MBSTF's, so it is replaced, or dropped when the MBSTF has none to give. */
+static void _assignRepairExposureBaseUrl(const std::shared_ptr<DistSession> &dist_session)
+{
+    // Basis: 3GPP TS 26.502 V19.6.0, clauses 5.3 and 4.5.6, and 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.5.
+    const auto &obj_distr_data = dist_session->getObjDistributionData();
+    if (!obj_distr_data || !obj_distr_data.value()) return;
+    const auto &data = obj_distr_data.value();
+    const std::optional<std::string> assigned = data->getObjRepairIngestBaseUrl() ? std::nullopt : RepairExposure::forSession(dist_session->getDistSessionId());
+    if (assigned) {
+        data->setObjRepairExpBaseUrl(ObjDistributionData::ObjRepairExpBaseUrlType(*assigned));
+    } else if (data->getObjRepairExpBaseUrl()) {
+        ogs_warn("objRepairExpBaseUrl is assigned by the MBSTF: the value in the request is not kept");
+        data->setObjRepairExpBaseUrl(ObjDistributionData::ObjRepairExpBaseUrlType(std::nullopt));
     }
 }
 
@@ -1852,6 +2176,7 @@ static void _validate(const std::shared_ptr<DistSession> &dist_session)
             }
         }
         _refuseDistributionBaseUrlWithoutIngestBaseUrl(dist_session);
+        _refuseUnusableRepairBaseUrls(dist_session);
     } else {
         const auto &pkt_distr_mode = pkt_distr_data.value()->getPktDistributionOperatingMode();
         const auto &pkt_ingest_method = pkt_distr_data.value()->getPktIngestMethod();

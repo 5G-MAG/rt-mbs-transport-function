@@ -12,9 +12,11 @@
  * https://drive.google.com/file/d/1cinCiA778IErENZ3JN52VFW-1ffHpx7Z/view
  */
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <list>
+#include <optional>
 
 #include "common.hh"
 #include "Controller.hh"
@@ -46,6 +48,9 @@ public:
         this->reconfigurePacketPacketisation();
         reconfigurePacketScheduler();
     };
+
+    virtual bool ingestFailedDuringSetUp() const override { return m_ingestFailedDuringSetUp; };
+    virtual bool requiresInitialData() const override;
 
     virtual void establishInactiveInputs(); /* Inactive state for DistSession */
     virtual void establishActiveInputs();   /* Established state for DistSession */
@@ -84,12 +89,16 @@ protected:
 
     virtual bool expectEncapsulatedPackets() const { return false; };
 
+    /** The IPv4 Type-of-Service / IPv6 Traffic Class that the dscpMarking of the Distribution Session asks for, if it has one. */
+    std::optional<uint8_t> trafficClass() const;
+
 private:
     void reconfigurePacketIngester();
     void claimSharedIngest(DistributionSession &distribution_session);
     void reconfigurePacketScheduler();
 
     PacketIngester m_ingester;
+    bool m_ingestFailedDuringSetUp = false; //!< the unicast ingester could not be created, which is reported as a failure of the session to start
     bool m_ingestAddressPending = false; //!< a shared-port ingester is attached and its address is not yet in the session's pktDistributionData
     std::shared_ptr<PacketFEC> m_fec;
     std::shared_ptr<PacketPacketisation> m_packetiser;

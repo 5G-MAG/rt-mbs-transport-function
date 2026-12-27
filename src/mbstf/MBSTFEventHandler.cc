@@ -29,6 +29,7 @@
 #include "Open5GSEvent.hh"
 #include "Open5GSFSM.hh"
 #include "NfServer.hh"
+#include "ServerFailure.hh"
 #include "App.hh"
 #include "Open5GSSBIServer.hh"
 #include "Open5GSSBIStream.hh"
@@ -46,7 +47,26 @@ void MBSTFEventHandler::dispatch(Open5GSFSM &fsm, Open5GSEvent &event)
     // Handle Open5GS FSM events here
     ogs_debug("MBSTF Event: %s", LocalEvents::getEventName(event));
 
-    if (DistributionSession::processEvent(event)) return;
+    if (event.id() == OGS_EVENT_SBI_SERVER) {
+        /* A request that fails with an exception that no handler caught is answered with 500 and a cause, and the daemon goes on.
+           Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.7.2. */
+        const ogs_pool_id_t stream_id = OGS_POINTER_TO_UINT(event.sbiData());
+        AnsweredStream::clear();
+        const bool handled = answerEscapedFailures(
+                [&event]() { return DistributionSession::processEvent(event); },
+                [stream_id](const ProblemCause &cause, const std::string &failure) {
+                    ogs_error("A request failed with an exception (answered %s): %s", cause.cause().c_str(), failure.c_str());
+                    if (stream_id < OGS_MIN_POOL_ID || stream_id > OGS_MAX_POOL_ID) return;
+                    void *ogs_stream = ogs_sbi_stream_find_by_id(stream_id);
+                    if (!ogs_stream || AnsweredStream::is(ogs_stream)) return;
+                    /* the text of the exception is for the log, not for the sender */
+                    ogs_sbi_server_send_error(reinterpret_cast<ogs_sbi_stream_t*>(ogs_stream), cause.statusCode(), nullptr, cause.reason().c_str(),
+                                              "The request could not be processed", cause.cause().c_str());
+                });
+        if (handled) return;
+    } else if (DistributionSession::processEvent(event)) {
+        return;
+    }
 
     switch (event.id()) {
     case OGS_FSM_ENTRY_SIG:

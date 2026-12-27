@@ -15,10 +15,12 @@
 #include <memory>
 #include <mutex>
 #include <list>
+#include <optional>
 
 #include "common.hh"
 #include "PacketController.hh"
 #include "PacketIngester.hh"
+#include "PacketMbmsFec.hh"
 #include "PacketScheduler.hh"
 
 MBSTF_NAMESPACE_START
@@ -51,6 +53,9 @@ protected:
     virtual void setPacketFEC();
     virtual void unsetPacketFEC();
     virtual void reconfigurePacketFEC();
+
+    /** The FEC that the session asks for, or nothing when it asks for none. */
+    std::optional<PacketMbmsFec::Settings> fecSettings() const;
 
     virtual void setPacketPacketisation();
     virtual void unsetPacketPacketisation();

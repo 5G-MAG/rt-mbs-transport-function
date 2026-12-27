@@ -11,7 +11,9 @@
  * program. If this file is missing then the license can be retrieved from
  * https://drive.google.com/file/d/1cinCiA778IErENZ3JN52VFW-1ffHpx7Z/view
  */
+#include <chrono>
 #include <list>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -44,6 +46,16 @@ public:
     virtual bool update(const std::shared_ptr<ObjectStore::Object> &new_manifest);
     virtual std::string nextObjectId();
     virtual bool compressManifestOnSend() const;
+
+    /** The configured distribution offset and clean-up time of the segment streaming operating mode that the objects of the MPD are given.
+     *
+     * An object is dated from the reception of its first byte (or from its availability start time in the MPD, whichever is later) with the
+     * distribution offset, and a media segment is given its end of availability from the reception of its first byte with the clean-up time.
+     * An unset value leaves the times that the MPD gives.
+     * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
+     */
+    void streamingTimes(const std::optional<std::chrono::milliseconds> &distribution_offset,
+                        const std::optional<std::chrono::milliseconds> &clean_up_time);
 
     static unsigned int factoryPriority() { return 100; };
     static const char *manifestHandlerTypeName();
@@ -98,6 +110,8 @@ private:
     bool m_refreshMpd;
     ManifestHandler::time_type m_mpdReceivedTime;
     std::list<SegmentEntry> m_extraPullObjects;
+    std::optional<std::chrono::milliseconds> m_distributionOffset;
+    std::optional<std::chrono::milliseconds> m_cleanUpTime;
     /** Media segment URLs already handed to the ingester in this session.
      *
      * A live MPD keeps a segment listed for the whole of its availability window, which is what tells

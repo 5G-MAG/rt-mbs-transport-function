@@ -176,9 +176,10 @@ inline std::string caFileProblem(const std::string &path)
  * \return the daemon, or null: the address could not be used or, with TLS, the TLS library refused the certificate or the key. */
 inline struct MHD_Daemon *startMhdDaemon(unsigned int flags, MHD_AccessHandlerCallback handler, void *handler_cls,
                                          const struct sockaddr *address, MHD_RequestCompletedCallback completed, void *completed_cls,
-                                         const TlsPem *tls)
+                                         const TlsPem *tls, unsigned connection_timeout_seconds = 0)
 {
     std::vector<MHD_OptionItem> options;
+    if (connection_timeout_seconds) options.push_back({MHD_OPTION_CONNECTION_TIMEOUT, static_cast<intptr_t>(connection_timeout_seconds), nullptr});
     if (completed) options.push_back({MHD_OPTION_NOTIFY_COMPLETED, reinterpret_cast<intptr_t>(completed), completed_cls});
     options.push_back({MHD_OPTION_SOCK_ADDR, 0, const_cast<struct sockaddr *>(address)});
     if (tls) {

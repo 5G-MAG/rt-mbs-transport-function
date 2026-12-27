@@ -32,6 +32,9 @@
 
 // App header includes
 #include "common.hh"
+#include "AccessToken.hh"
+#include "Availability.hh"
+#include "ClientCredentials.hh"
 #include "App.hh"
 #include "MBSTFNetworkFunction.hh"
 #include "MBSTFEventHandler.hh"
@@ -141,6 +144,9 @@ int Open5GSNetworkFunction::pushEvent(const std::shared_ptr<Open5GSEvent> &event
         ogs_event_free(event->ogsEvent());
         return OGS_ERROR;
     }
+    /* The event thread waits in the poll set and looks into the queue when it wakes: an event pushed from another thread (an ingester's) is
+       otherwise taken up only when something else wakes it, a timer or a request. */
+    ogs_pollset_notify(ogs_app()->pollset);
     return OGS_OK;
 
 }
@@ -153,7 +159,14 @@ bool Open5GSNetworkFunction::configureLoggingDomain()
 bool Open5GSNetworkFunction::sbiParseConfig(const char *app_section, const char *nrf_section, const char *scp_section)
 {
     if (ogs_app_parse_local_conf(app_section) != OGS_OK) return false;
-    return ogs_sbi_context_parse_config(app_section, nrf_section, scp_section) == OGS_OK;
+    if (ogs_sbi_context_parse_config(app_section, nrf_section, scp_section) != OGS_OK) return false;
+    /* An MBSTF that is set to require an access token needs the key of the NRF to check one with, and is refused at start without it. */
+    const std::string token_problem = accesstoken::configProblem(app_section);
+    if (!token_problem.empty()) {
+        ogs_error("%s", token_problem.c_str());
+        return false;
+    }
+    return true;
 }
 
 static int server_cb(ogs_sbi_request_t *request, void *data)
@@ -163,6 +176,18 @@ static int server_cb(ogs_sbi_request_t *request, void *data)
 
     ogs_assert(request);
     ogs_assert(data);
+
+    /* A request for the NF or a service that the operator has put out of service is answered here with the 500 and its cause (nothing changes without mbstf.unavailable).
+     * Basis: 3GPP TS 29.500 V19.7.1, Table 5.2.7.2-1. */
+    if (availability::rejected(request, data)) return OGS_OK;
+
+    /* A request to the API without a valid access token is answered here when the MBSTF is set to require one (nothing changes without oauth2.require_token).
+     * Basis: 3GPP TS 29.500 V19.7.1, clause 6.7.3. */
+    if (accesstoken::rejected(request, data)) return OGS_OK;
+
+    /* A request that carries a Client Credentials Assertion that does not hold is answered here with the 403 and its cause.
+     * Basis: 3GPP TS 29.500 V19.7.1, clause 6.7.5.2. */
+    if (clientcredentials::rejected(request, data)) return OGS_OK;
 
     e = ogs_event_new(OGS_EVENT_SBI_SERVER);
     ogs_assert(e);

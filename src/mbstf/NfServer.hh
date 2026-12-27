@@ -107,7 +107,8 @@ public:
                           const std::optional<CJson> &problem_detail_json = std::nullopt,
                           const std::optional<std::map<std::string,std::string> > &invalid_params = std::nullopt,
                           const std::optional<std::string> &problem_type = std::nullopt,
-                          const std::optional<std::string> &allow_methods = std::nullopt);
+                          const std::optional<std::string> &allow_methods = std::nullopt,
+                          const std::optional<unsigned> &retry_after = std::nullopt);
 
     static bool sendError(Open5GSSBIStream &stream, const fiveg_mag_reftools::ProblemCause &cause, size_t number_of_components,
                           const Open5GSSBIMessage &message, const AppMetadata &app,
@@ -117,7 +118,8 @@ public:
                           const std::optional<CJson> &problem_detail_json = std::nullopt,
                           const std::optional<std::map<std::string,std::string> > &invalid_params = std::nullopt,
                           const std::optional<std::string> &problem_type = std::nullopt,
-                          const std::optional<std::string> &allow_methods = std::nullopt);
+                          const std::optional<std::string> &allow_methods = std::nullopt,
+                          const std::optional<unsigned> &retry_after = std::nullopt);
 
     static std::shared_ptr<Open5GSSBIResponse> newResponse(const std::optional<std::string> &location,
                                                            const std::optional<std::string> &content_type,
@@ -126,6 +128,23 @@ public:
                                                            const std::optional<std::string> &allow_methods,
                                                            const std::optional<InterfaceMetadata> &interface,
                                                            const AppMetadata &app);
+
+    /** Answer a request with a redirection to another MBSTF service instance.
+     *
+     * Sends the status (307 Temporary Redirect or 308 Permanent Redirect) with the Location header, the 3gpp-Sbi-Target-Nf-Id header when the
+     * target has an NF instance ID, and a RedirectResponse with no attribute as the content.
+     * Basis: 3GPP TS 29.581 V19.3.0, clauses 5.2.2.2.1 and 6.1.10.
+     *
+     * \param stream           The stream the request arrived on.
+     * \param status           307 or 308.
+     * \param location         The URI of the resource at the target.
+     * \param target_nf_id     The value of the 3gpp-Sbi-Target-Nf-Id header.
+     * \param interface        The API that is answering.
+     * \param app              The description of this application.
+     */
+    static bool sendRedirect(Open5GSSBIStream &stream, int status, const std::string &location,
+                             const std::string &target_nf_id,
+                             const std::optional<InterfaceMetadata> &interface, const AppMetadata &app);
 
     static std::shared_ptr<Open5GSSBIResponse> populateResponse(std::shared_ptr<Open5GSSBIResponse> &response, const std::string &content, int status);
 
@@ -197,7 +216,8 @@ private:
                             const std::optional<CJson> &problem_detail_json = std::nullopt,
                             const std::optional<std::map<std::string,std::string> > &invalid_params = std::nullopt,
                             const std::optional<std::string> &problem_type = std::nullopt,
-                            const std::optional<std::string> &allow_methods = std::nullopt);
+                            const std::optional<std::string> &allow_methods = std::nullopt,
+                            const std::optional<unsigned> &retry_after = std::nullopt);
 };
 
 MBSTF_NAMESPACE_STOP

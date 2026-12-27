@@ -1,0 +1,65 @@
+# License: 5G-MAG Public License (v1.0)
+# Copyright: (C) 2026 British Broadcasting Corporation
+#
+# Licensed under the License terms and conditions for use, reproduction, and
+# distribution of 5G-MAG software (the “License”).  You may not use this file
+# except in compliance with the License.  A copy of the license may be found
+# in the LICENSE file accompanying this software or you may obtain a copy of
+# the License at https://www.5g-mag.com/reference-tools.  Unless required by
+# applicable law or agreed to in writing, software distributed under the
+# License is distributed on an “AS IS” BASIS, WITHOUT WARRANTIES OR
+# CONDITIONS OF ANY KIND, either express or implied.
+#
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#===========================================================================
+#
+# open5gs-mbsasd: the MBS AS as an entity of its own (TS 26.502 V19.6.0 clause 4.3.4 allows the MBS AS to be deployed as a standalone entity), for instance
+# in the domain of the MBS Application Provider (clause 4.3.1). It is the MBS AS server that the MBSTF has inside it (mbstf.mbsAs in mbstf.yaml), without the
+# MBSTF: it takes the objects that an MBSTF publishes to it, or fetches them from an endpoint of an MBSTF, keeps them, and serves them with byte ranges
+# to the MBS Client for the Object Repair (reference point MBS-4-UC), and it hosts the time service. How the MBSF configures an MBS AS at MBS-9 is not
+# defined by the specification, so this file is the configuration: the Distribution Sessions that it serves and how it gets their objects.
+#
+logger:
+  level: info
+
+global:
+
+mbsasd:
+  # Where the MBS AS listens: an IP address (not a name) and a port (default 8889).
+  addr: 127.0.0.1
+  port: 8889
+  # HTTPS only, when this block is given: pem is the PEM file of the certificate followed by any intermediates, key the PEM file of the private key, and
+  # password the password of the key when it is encrypted.
+  #tls:
+  #  pem: /etc/open5gs/tls/mbsas.crt
+  #  key: /etc/open5gs/tls/mbsas.key
+  #  password: secret
+  # The certificate authorities that an https endpoint of pull (below) is checked against, in place of the default bundle of the library.
+  #tlsCaFile: /etc/open5gs/tls/ca.pem
+  # How long an object is kept for repair after it was stored, in seconds (default 3600), and the most octets kept for one Distribution Session
+  # (default 536870912, 512 MiB). The retention has to outlast the back-off time of the clients plus the repair itself.
+  #repairRetentionSeconds: 3600
+  #repairMaxOctetsPerSession: 536870912
+  # The Distribution Sessions that this MBS AS serves (the identifiers that the MBSF gives the MBSTF, which are the first segment of the repair path:
+  # {base URL}/{Distribution Session id}/{path of the object}). A publication for another session is answered 404, and an object of another session is
+  # not fetched. The sessions of pull.sessions are listed as well.
+  sessions:
+    - 3e3dc3fb-0677-42a3-86c6-bc44e3544b01
+  # Set it to also take a publication for a session that is not listed, from the clients that may publish: the first publication makes the session.
+  # Off by default.
+  #createSessionsOnPush: false
+  # Push-based ingest (MBS-12): the clients that may publish objects to this MBS AS with PUT or POST at {base URL}/{Distribution Session id}/{path}, given as
+  # addresses or address prefixes. This is the ingest endpoint that the MBSF gives the MBSTF (objRepairIngestBaseUrl). Without it nothing is accepted.
+  ingest:
+    allowFrom:
+      - 192.0.2.0/24
+  # Pull-based ingest (MBS-12): an object that this MBS AS does not hold is fetched from the endpoint of the MBSTF and kept. origin is for every listed
+  # session (the object is fetched from {origin}/{Distribution Session id}/{path}); a session can have an endpoint of its own with baseUrl, which is the
+  # exposure base URL that the MBSTF returned for it, followed by the path. timeoutSeconds is 1 to 3600 (default 10).
+  #pull:
+  #  origin: http://mbstf.example.org:8889
+  #  timeoutSeconds: 10
+  #  sessions:
+  #    - distSessionId: 3e3dc3fb-0677-42a3-86c6-bc44e3544b01
+  #      baseUrl: http://mbstf.example.org:8889/3e3dc3fb-0677-42a3-86c6-bc44e3544b01/

@@ -22,9 +22,12 @@
 #include <string>
 #include <utility>
 
+#include <zlib.h>
+
 #include <Transmitter.h>
 
 #include "common.hh"
+#include "ObjectProtection.hh"
 #include "ObjectStore.hh"
 #include "RepairObjectStore.hh"
 
@@ -36,6 +39,24 @@ struct RetainedObject {
     RepairObjectStore::Object object;
 };
 
+/** The gzip form of octets, as rt-libflute makes it for a File@Content-Encoding of gzip. Empty when it cannot be made. */
+inline std::shared_ptr<const RepairObjectStore::Data> gzipOf(const RepairObjectStore::Data &data)
+{
+    z_stream zs{};
+    if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 | 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) return nullptr;
+    auto gzipped = std::make_shared<RepairObjectStore::Data>(deflateBound(&zs, static_cast<uLong>(data.size())));
+    zs.next_in = const_cast<Bytef *>(reinterpret_cast<const Bytef *>(data.data()));
+    zs.avail_in = static_cast<uInt>(data.size());
+    zs.next_out = reinterpret_cast<Bytef *>(gzipped->data());
+    zs.avail_out = static_cast<uInt>(gzipped->size());
+    const int status = deflate(&zs, Z_FINISH);
+    const auto produced = zs.total_out;
+    deflateEnd(&zs);
+    if (status != Z_STREAM_END) return nullptr;
+    gzipped->resize(produced);
+    return gzipped;
+}
+
 /** What the co-located MBS AS has to host for an object of the MBSTF, and where.
  *
  * TS 26.517 V19.2.0 clause 6.2.4.4 gives the location of the repair object from the File@Content-Location of the FDT Instance and the
@@ -46,10 +67,12 @@ struct RetainedObject {
  * which is what the file description carries. The query part of a location is not part of the path the AS looks up. The octets of an object are shared
  * with the object store, not copied.
  *
- * Clause 6.2.4.4 also says that for an object whose FDT entry has File@Content-Encoding "gzip" the ".gz" copy of the object is hosted. The MBSTF does
- * not send such objects: rt-libflute refuses a content encoding under the 3GPP profiles (5G-MAG/Standards#212), so there is none to host, and an object
- * that has an encoding, or is marked to be sent compressed, is left out here rather than hosted under a path or with octets nobody specified. When the
- * sender can carry a compressed object, the ".gz" copy is to be added, from the octets that were sent.
+ * For an object whose FDT entry has File@Content-Encoding gzip the MBS AS hosts the gzipped copy, under the path with ".gz" appended before the
+ * query part (which the path here does not have). A sender that carries that encoding is possible (TS 26.346 clause L.4.2 allows it) although
+ * rt-libflute refuses it under the 3GPP profiles (5G-MAG/Standards#212), so the copy is made here with the parameters rt-libflute compresses with
+ * (zlib defaults, gzip framing): its octets are those that the FLUTE session carries, which is what a byte range of the copy has to address.
+ * The copy is typed application/gzip, as a file of that name is; nothing specifies its media type. Another encoding is not hosted: nothing
+ * specifies the octets of such a copy. Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.4.4.
  */
 inline std::optional<RetainedObject> repairObjectOf(const std::shared_ptr<ObjectStore::Object> &stored)
 {
@@ -59,9 +82,11 @@ inline std::optional<RetainedObject> repairObjectOf(const std::shared_ptr<Object
 
     std::string location;
     std::string etag = metadata.entityTag().value_or(std::string());
+    bool gzipped = false;
     if (description) {
         const auto &entry = description->file_entry();
-        if (!entry.content_encoding.empty()) return std::nullopt;
+        if (entry.content_encoding == "gzip") gzipped = true;
+        else if (!entry.content_encoding.empty()) return std::nullopt;
         location = entry.content_location;
         if (!entry.etag.empty()) etag = entry.etag;
     } else {
@@ -78,11 +103,22 @@ inline std::optional<RetainedObject> repairObjectOf(const std::shared_ptr<Object
     std::string path = repairPathOf(location, metadata.objDistributionBaseUrl());
     if (const auto query = path.find('?'); query != std::string::npos) path.erase(query);
 
+    /* What the FLUTE session carries for the object, its DCF when the objects are protected, so that a byte range of the copy fits the object that was sent.
+       Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.4.4. */
+    const objectprotection::Form sent(objectprotection::sendForm(stored));
     RepairObjectStore::Object object;
-    object.data = std::shared_ptr<const RepairObjectStore::Data>(stored, &stored->first);
+    object.data = sent.data;
     object.entityTag = etag;
-    object.mediaType = metadata.mediaType();
+    object.mediaType = sent.mediaType;
     if (object.mediaType.empty() && description) object.mediaType = description->file_entry().content_type;
+    if (gzipped) {
+        /* The object sent gzipped is hosted gzipped, at the path with ".gz" appended.
+           Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.4.4. */
+        object.data = gzipOf(*sent.data);
+        if (!object.data) return std::nullopt;
+        object.mediaType = "application/gzip";
+        path += ".gz";
+    }
     object.lastModified = metadata.modified();
     return RetainedObject{std::move(path), std::move(object)};
 }

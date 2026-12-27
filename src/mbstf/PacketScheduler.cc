@@ -16,6 +16,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -45,6 +46,7 @@ PacketScheduler::PacketScheduler()
     ,m_sendThread()
     ,m_sendSocket(-1)
     ,m_sendAddress()
+    ,m_trafficClass()
 {
 }
 
@@ -65,6 +67,7 @@ PacketScheduler::PacketScheduler(uint64_t burst_bits, uint64_t abr, size_t max_b
     ,m_sendThread()
     ,m_sendSocket(-1)
     ,m_sendAddress()
+    ,m_trafficClass()
 {
     if (tunnel_endpoint) {
         socklen_t addr_len = 0;
@@ -104,6 +107,7 @@ PacketScheduler::PacketScheduler(PacketScheduler &&other)
     ,m_sendThread()
     ,m_sendSocket(other.m_sendSocket)
     ,m_sendAddress(other.m_sendAddress)
+    ,m_trafficClass(other.m_trafficClass)
 {
     other.haltThreads();
     other.m_sendSocket = -1;
@@ -134,6 +138,7 @@ PacketScheduler &PacketScheduler::operator=(PacketScheduler &&other)
     other.m_sendSocket = -1;
 
     m_sendAddress = other.m_sendAddress;
+    m_trafficClass = other.m_trafficClass;
 
     m_abr = other.m_abr;
     m_burstBits = other.m_burstBits;
@@ -203,6 +208,23 @@ bool PacketScheduler::flush()
 bool PacketScheduler::reconfigure()
 {
     return true;
+}
+
+PacketScheduler &PacketScheduler::trafficClass(const std::optional<uint8_t> &traffic_class)
+{
+    m_trafficClass = traffic_class;
+    if (m_sendSocket < 0) return *this;
+    /* The traffic that the MBSTF sends is marked as the Distribution Session asks, none meaning the value of the system.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.4. */
+    const int value = traffic_class ? static_cast<int>(*traffic_class) : 0;
+    int rc = -1;
+    if (m_sendAddress.ss_family == AF_INET) {
+        rc = setsockopt(m_sendSocket, IPPROTO_IP, IP_TOS, &value, sizeof(value));
+    } else if (m_sendAddress.ss_family == AF_INET6) {
+        rc = setsockopt(m_sendSocket, IPPROTO_IPV6, IPV6_TCLASS, &value, sizeof(value));
+    }
+    if (rc != 0 && traffic_class) ogs_error("Cannot mark the packets sent to the tunnel with traffic class 0x%02x: %s", value, strerror(errno));
+    return *this;
 }
 
 // private:

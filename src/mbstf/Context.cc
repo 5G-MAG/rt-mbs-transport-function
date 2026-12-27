@@ -23,6 +23,7 @@
 #include <chrono>
 #include <format>
 #include <map>
+#include <regex>
 #include <memory>
 #include <string>
 #include <cstring>
@@ -32,6 +33,12 @@
 
 #include "common.hh"
 #include "mbstf-version.h"
+#include "AdmissionControl.hh"
+#include "RedirectControl.hh"
+#include "RepairExposure.hh"
+#include "HttpUrl.hh"
+#include "RepairForwarder.hh"
+#include "RepairRedirect.hh"
 #include "App.hh"
 #include "Controller.hh"
 #include "DistributionSession.hh"
@@ -46,8 +53,13 @@
 #include "openapi/model/DistSessionState.h"
 
 #include <fstream>
+#include <sstream>
 
 #include "Context.hh"
+#include "Availability.hh"
+#include "ClientCredentials.hh"
+#include "ObjectProtection.hh"
+#include "MbsAsConfig.hh"
 #include "Curl.hh"
 #include "ServerIdentification.hh"
 
@@ -67,6 +79,8 @@ Context::Context()
     ,packetModeSchedulingQueueSize(128*1024) // 128KB queue for rate smoothing
     ,maxConcurrentPullIngesters(kDefaultMaxConcurrentPullIngesters)
     ,minimumObjectExpiry(kDefaultMinimumObjectExpiry)
+    ,objectSessionRequiresInitialObject(false)
+    ,packetSessionRequiresFirstPacket(false)
     ,manifestGlobals()
 {
 }
@@ -112,7 +126,7 @@ bool Context::parseConfig()
             while (mbstf_iter.next()) {
                 std::string mbstf_key(mbstf_iter.key());
                 if (mbstf_key == "sbi" || mbstf_key == "service_name" || mbstf_key == "discovery" ||
-                    mbstf_key == "default") {
+                    mbstf_key == "default" || mbstf_key == "oauth2") {
                     // Handled by SBI config parser
                 } else if (mbstf_key == "serverResponseCacheControl") {
                     Open5GSYamlIter cc_array(mbstf_iter);
@@ -179,6 +193,51 @@ bool Context::parseConfig()
                     const long long seconds_val = std::stoll(num_val, &idx);
                     if (idx != num_val.size() || seconds_val < 0) throw std::out_of_range("Bad configuration value at mbstf.repairRetentionSeconds");
                     repairRetention = std::chrono::seconds(seconds_val);
+                } else if (mbstf_key == "repairIngestMethod") {
+                    /* the HTTP method that publishes an object to the ingest endpoint of an MBS AS; see RepairForwarder.hh */
+                    Open5GSYamlIter method_iter(mbstf_iter);
+                    if (method_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairIngestMethod");
+                    const std::string method_name(method_iter.value());
+                    if (method_name == "PUT") {
+                        RepairForwarder::method() = RepairForwarder::Method::PUT;
+                    } else if (method_name == "POST") {
+                        RepairForwarder::method() = RepairForwarder::Method::POST;
+                    } else {
+                        throw std::out_of_range("Bad configuration value at mbstf.repairIngestMethod (PUT or POST)");
+                    }
+                } else if (mbstf_key == "repairExposureBaseUrl") {
+                    /* the base URL of the content server that an MBS AS ingesting by pull fetches from; see Context.hh */
+                    Open5GSYamlIter exposure_iter(mbstf_iter);
+                    if (exposure_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairExposureBaseUrl");
+                    const std::string exposure(exposure_iter.value());
+                    const std::string problem = RepairForwarder::baseUrlProblem(exposure);
+                    if (!problem.empty()) throw std::out_of_range("Bad configuration value at mbstf.repairExposureBaseUrl: " + problem);
+                    RepairExposure::baseUrl(exposure);
+                } else if (mbstf_key == "mbsAsIngest") {
+                    /* the clients that may publish objects to the MBS AS server of this MBSTF (push-based ingest at MBS-12); see MbsAsIngest.hh */
+                    Open5GSYamlIter ingest_iter(mbstf_iter);
+                    if (ingest_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsIngest");
+                    parseMbsAsIngest(ingest_iter);
+                } else if (mbstf_key == "mbsAsPull") {
+                    /* the endpoint of the MBSTF that the MBS AS server fetches the objects it does not hold from (pull-based ingest at MBS-12); see MbsAsPull.hh */
+                    Open5GSYamlIter pull_iter(mbstf_iter);
+                    if (pull_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.mbsAsPull");
+                    parseMbsAsPull(pull_iter);
+                } else if (mbstf_key == "packetFec") {
+                    /* the symbol size, source block length, source block duration and repair port of the MBMS FEC scheme of a Packet Distribution Session; see Context.hh */
+                    Open5GSYamlIter packet_fec_iter(mbstf_iter);
+                    if (packet_fec_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.packetFec");
+                    parsePacketFec(packet_fec_iter);
+                } else if (mbstf_key == "objectProtection") {
+                    /* the MTK that protects the objects of the Distribution Sessions; see ObjectProtectionRules.hh */
+                    Open5GSYamlIter protection_iter(mbstf_iter);
+                    if (protection_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.objectProtection");
+                    parseObjectProtection(protection_iter);
+                } else if (mbstf_key == "broadcastRepair") {
+                    /* the redirection of repair requests to a broadcast/multicast repair session; see RepairRedirect.hh */
+                    Open5GSYamlIter repair_iter(mbstf_iter);
+                    if (repair_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair");
+                    parseBroadcastRepair(repair_iter);
                 } else if (mbstf_key == "repairMaxOctetsPerSession") {
                     Open5GSYamlIter octets_iter(mbstf_iter);
                     if (octets_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.repairMaxOctetsPerSession");
@@ -252,6 +311,60 @@ bool Context::parseConfig()
                     } else {
                         throw std::out_of_range("Bad configuration node at mbstf.maxConcurrentPullIngesters");
                     }
+                } else if (mbstf_key == "maxDistributionSessions" || mbstf_key == "maxRequestRate" || mbstf_key == "maxResources" || mbstf_key == "maxNfRequestRate" || mbstf_key == "retryAfter") {
+                    /* the limits with which requests are turned away when the MBSTF would be overloaded; see AdmissionControl.hh */
+                    Open5GSYamlIter limit_iter(mbstf_iter);
+                    if (limit_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf." + mbstf_key);
+                    std::string num_val(limit_iter.value());
+                    size_t idx = 0;
+                    long value = 0;
+                    try {
+                        value = std::stol(num_val, &idx);
+                    } catch (const std::logic_error &) {
+                        throw std::out_of_range("Bad configuration value at mbstf." + mbstf_key);
+                    }
+                    if (idx != num_val.size() || value < 1) throw std::out_of_range("Bad configuration value at mbstf." + mbstf_key);
+                    if (mbstf_key == "maxDistributionSessions") {
+                        AdmissionControl::maxDistributionSessions(static_cast<size_t>(value));
+                    } else if (mbstf_key == "maxResources") {
+                        AdmissionControl::maxResources(static_cast<size_t>(value));
+                    } else if (mbstf_key == "maxNfRequestRate") {
+                        AdmissionControl::maxNfRequestRate(static_cast<unsigned>(value));
+                    } else if (mbstf_key == "retryAfter") {
+                        if (value > 86400) throw std::out_of_range("Bad configuration value at mbstf.retryAfter, it is 1 to 86400 seconds");
+                        AdmissionControl::retryAfter(static_cast<unsigned>(value));
+                    } else {
+                        AdmissionControl::maxRequestRate(static_cast<unsigned>(value));
+                    }
+                } else if (mbstf_key == "updateResponse") {
+                    /* the success response to the PATCH of a Distribution Session: 200 with the representation, or 204 with no content; see UpdateResponseRules.hh */
+                    Open5GSYamlIter style_iter(mbstf_iter);
+                    if (style_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.updateResponse");
+                    const std::optional<updateresponse::Style> style(updateresponse::parseConfiguration(std::string(style_iter.value())));
+                    if (!style) throw std::out_of_range("Bad configuration value at mbstf.updateResponse, it is 200 or 204");
+                    updateResponseStyle = *style;
+                } else if (mbstf_key == "unsupportedQueryParameters") {
+                    /* what a safe request with a query parameter gets: the parameter ignored, or the request rejected; see QueryParameterRules.hh */
+                    Open5GSYamlIter mode_iter(mbstf_iter);
+                    if (mode_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.unsupportedQueryParameters");
+                    const std::optional<bool> reject(queryparameters::parseMode(std::string(mode_iter.value())));
+                    if (!reject) throw std::out_of_range("Bad configuration value at mbstf.unsupportedQueryParameters, it is ignore or reject");
+                    rejectUnsupportedQueryParameters = *reject;
+                } else if (mbstf_key == "clientCredentialsTrustAnchors") {
+                    /* A file that holds no certificate is refused at start, rather than showing as every Client Credentials Assertion failing to verify. */
+                    const std::string anchors_file(mbstf_iter.value() ? mbstf_iter.value() : "");
+                    const std::string problem = clientcredentials::configureTrustAnchors(anchors_file);
+                    if (!problem.empty()) throw std::runtime_error(std::format("mbstf.clientCredentialsTrustAnchors \"{}\" {}", anchors_file, problem));
+                } else if (mbstf_key == "unavailable") {
+                    /* A name that is neither the NF nor a service of the MBSTF is refused at start, rather than leaving the service in service. */
+                    const std::string unavailable(mbstf_iter.value() ? mbstf_iter.value() : "");
+                    const std::string problem = availability::configure(unavailable);
+                    if (!problem.empty()) throw std::runtime_error(std::format("mbstf.unavailable {}", problem));
+                } else if (mbstf_key == "redirect") {
+                    /* the places that requests of the Nmbstf-distsession API are sent to instead of being served; see RedirectControl.hh */
+                    Open5GSYamlIter redirect_iter(mbstf_iter);
+                    if (redirect_iter.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.redirect");
+                    parseRedirect(redirect_iter);
                 } else if (mbstf_key == "minimumObjectExpiry") {
                     Open5GSYamlIter expiry_iter(mbstf_iter);
                     if (expiry_iter.type() == YAML_SCALAR_NODE) {
@@ -262,6 +375,18 @@ bool Context::parseConfig()
                     } else {
                         throw std::out_of_range("Bad configuration node at mbstf.minimumObjectExpiry");
                     }
+                } else if (mbstf_key == "objectSessionRequiresInitialObject") {
+                    Open5GSYamlIter initial_object_iter(mbstf_iter);
+                    if (initial_object_iter.type() != YAML_SCALAR_NODE) {
+                        throw std::out_of_range("Bad configuration node at mbstf.objectSessionRequiresInitialObject");
+                    }
+                    objectSessionRequiresInitialObject = initial_object_iter.valueBool();
+                } else if (mbstf_key == "packetSessionRequiresFirstPacket") {
+                    Open5GSYamlIter first_packet_iter(mbstf_iter);
+                    if (first_packet_iter.type() != YAML_SCALAR_NODE) {
+                        throw std::out_of_range("Bad configuration node at mbstf.packetSessionRequiresFirstPacket");
+                    }
+                    packetSessionRequiresFirstPacket = first_packet_iter.valueBool();
                 } else if (mbstf_key == "manifestHandler") {
                     Open5GSYamlIter manifest_handler_iter(mbstf_iter);
                     if (manifest_handler_iter.type() == YAML_MAPPING_NODE) {
@@ -281,8 +406,175 @@ bool Context::parseConfig()
     //}
 
     checkTlsSettings();
+    if (mbsAsIngest.enabled && !mbsAs.address) {
+        throw std::out_of_range("mbstf.mbsAsIngest feeds the MBS AS server of the MBSTF, which is started by mbstf.mbsAs");
+    }
+    if (mbsAsPull.enabled() && !mbsAs.address) {
+        throw std::out_of_range("mbstf.mbsAsPull is the endpoint that the MBS AS server of the MBSTF fetches from, which is started by mbstf.mbsAs");
+    }
+    if (RepairExposure::baseUrl() && !mbsAs.address) {
+        throw std::out_of_range("mbstf.repairExposureBaseUrl names the MBS AS server of the MBSTF, which is started by mbstf.mbsAs");
+    }
 
     return true;
+}
+
+/* One repair session of mbstf.broadcastRepair: the URI of its Session Description, which has to be a URL, and the file that holds the Session Description
+ * when it is given. */
+static RepairRedirect::Target repairTarget(const std::string &where, const std::string &uri, const std::optional<std::string> &file)
+{
+    RepairRedirect::Target target;
+    target.uri = uri;
+    if (!uri.empty()) {
+        const std::string problem = httpUrlProblem(uri, false);
+        if (!problem.empty()) throw std::out_of_range("Bad configuration value at " + where + ".sessionDescriptionUri: " + problem);
+    }
+    if (file) {
+        std::ifstream in(*file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        if (!in || text.str().empty()) throw std::out_of_range("Bad configuration value at " + where + ".sessionDescriptionFile: the file cannot be read or is empty");
+        target.sessionDescription = text.str();
+    }
+    return target;
+}
+
+void Context::parseMbsAsIngest(Open5GSYamlIter &iter)
+{
+    mbsAsIngest = MBSTF_NAMESPACE::parseMbsAsIngest(iter, "mbstf.mbsAsIngest");
+}
+
+void Context::parseMbsAsPull(Open5GSYamlIter &iter)
+{
+    mbsAsPull = MBSTF_NAMESPACE::parseMbsAsPull(iter, "mbstf.mbsAsPull");
+}
+
+void Context::parseObjectProtection(Open5GSYamlIter &iter)
+{
+    std::map<std::string, std::string> values;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.objectProtection." + key);
+        values[key] = child.value() ? child.value() : "";
+    }
+    std::string problem;
+    const auto settings = objectprotection::parse(values, problem);
+    if (!settings) throw std::out_of_range("Bad configuration at " + problem);
+    objectprotection::configure(*settings);
+    ogs_info("The objects of the Distribution Sessions are protected with the %s of KeyID %s%s", settings->mtkGiven ? "MTK" : "MTK that the MBSTF made",
+             LibFlute::MbmsDownloadProtection::key_id(settings->mtk).c_str(),
+             objectprotection::srtpSender() ? ", and the streaming data of the Packet Distribution Sessions with SRTP" : ", the streaming data is not protected for want of a salt");
+}
+
+void Context::parsePacketFec(Open5GSYamlIter &iter)
+{
+    PacketFecOptions options;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (key == "symbolSize" || key == "maxSourceBlockLength" || key == "sourceBlockMilliseconds" || key == "repairPort") {
+            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.packetFec." + key);
+            const std::string text(child.value());
+            size_t idx = 0;
+            long value = 0;
+            try {
+                value = std::stol(text, &idx);
+            } catch (const std::logic_error &) {
+                throw std::out_of_range("Bad configuration value at mbstf.packetFec." + key);
+            }
+            if (idx != text.size()) throw std::out_of_range("Bad configuration value at mbstf.packetFec." + key);
+            if (key == "symbolSize") {
+                if (value < 1 || value > 65535) throw std::out_of_range("Bad configuration value at mbstf.packetFec.symbolSize: it is 1 to 65535 octets");
+                options.symbolSize = static_cast<uint16_t>(value);
+            } else if (key == "maxSourceBlockLength") {
+                /* RFC 6681 clause 6.2.1.2 limits it to less than 8192 for the Raptor scheme, and RFC 5053 clause 5.7 starts a source block at 4 symbols. */
+                if (value < 4 || value > 8191) throw std::out_of_range("Bad configuration value at mbstf.packetFec.maxSourceBlockLength: it is 4 to 8191 symbols");
+                options.maxSourceBlockLength = static_cast<uint16_t>(value);
+            } else if (key == "sourceBlockMilliseconds") {
+                if (value < 1 || value > 3600000) throw std::out_of_range("Bad configuration value at mbstf.packetFec.sourceBlockMilliseconds: it is 1 to 3600000");
+                options.sourceBlockMilliseconds = static_cast<unsigned>(value);
+            } else {
+                if (value < 1 || value > 65535) throw std::out_of_range("Bad configuration value at mbstf.packetFec.repairPort: it is a UDP port, 1 to 65535");
+                options.repairPort = static_cast<uint16_t>(value);
+            }
+        } else {
+            ogs_warn("Unknown key `mbstf.packetFec.%s` in configuration", key.c_str());
+        }
+    }
+    packetFec = options;
+}
+
+void Context::parseBroadcastRepair(Open5GSYamlIter &iter)
+{
+    RepairRedirect::Settings settings;
+    std::string default_uri;
+    std::optional<std::string> default_file;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (key == "requests" || key == "windowSeconds") {
+            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair." + key);
+            const std::string text(child.value());
+            size_t idx = 0;
+            long value = 0;
+            try {
+                value = std::stol(text, &idx);
+            } catch (const std::logic_error &) {
+                throw std::out_of_range("Bad configuration value at mbstf.broadcastRepair." + key);
+            }
+            if (idx != text.size() || value < 1) throw std::out_of_range("Bad configuration value at mbstf.broadcastRepair." + key);
+            if (key == "requests") {
+                settings.requests = static_cast<unsigned>(value);
+            } else {
+                settings.window = std::chrono::seconds(value);
+            }
+        } else if (key == "sessionDescriptionUri" || key == "sessionDescriptionFile") {
+            if (child.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair." + key);
+            if (key == "sessionDescriptionUri") {
+                default_uri = child.value();
+            } else {
+                default_file = std::string(child.value());
+            }
+        } else if (key == "sessions") {
+            if (child.type() != YAML_SEQUENCE_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair.sessions");
+            while (child.next()) {
+                Open5GSYamlIter entry(child);
+                if (entry.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair.sessions");
+                std::string id, uri;
+                std::optional<std::string> file;
+                while (entry.next()) {
+                    const std::string field(entry.key());
+                    Open5GSYamlIter value(entry);
+                    if (value.type() != YAML_SCALAR_NODE) throw std::out_of_range("Bad configuration node at mbstf.broadcastRepair.sessions." + field);
+                    if (field == "distSessionId") {
+                        id = value.value();
+                    } else if (field == "sessionDescriptionUri") {
+                        uri = value.value();
+                    } else if (field == "sessionDescriptionFile") {
+                        file = std::string(value.value());
+                    } else {
+                        ogs_warn("Unknown key `mbstf.broadcastRepair.sessions.%s` in configuration", field.c_str());
+                    }
+                }
+                if (id.empty()) throw std::out_of_range("mbstf.broadcastRepair.sessions has an entry with no distSessionId");
+                if (uri.empty()) throw std::out_of_range("mbstf.broadcastRepair.sessions has an entry with no sessionDescriptionUri");
+                settings.sessionTargets[id] = repairTarget("mbstf.broadcastRepair.sessions", uri, file);
+            }
+        } else {
+            ogs_warn("Unknown key `mbstf.broadcastRepair.%s` in configuration", key.c_str());
+        }
+    }
+    if (settings.requests == 0) throw std::out_of_range("mbstf.broadcastRepair needs requests");
+    if (!default_uri.empty()) {
+        settings.defaultTarget = repairTarget("mbstf.broadcastRepair", default_uri, default_file);
+    } else if (default_file) {
+        throw std::out_of_range("mbstf.broadcastRepair.sessionDescriptionFile needs sessionDescriptionUri");
+    }
+    if (!settings.defaultTarget && settings.sessionTargets.empty()) {
+        throw std::out_of_range("mbstf.broadcastRepair needs sessionDescriptionUri, or sessions that have one");
+    }
+    RepairRedirect::configure(settings);
 }
 
 void Context::checkTlsSettings() const
@@ -307,7 +599,7 @@ void Context::startMbsAs()
     const std::string host_name = serverident::localHostName();
     if (host_name.empty()) ogs_warn("The host name of this machine cannot be read, the Server header of the MBS AS carries none");
     const std::string header = serverident::headerValue("MBSAS", host_name, std::format("{}/{}; microhttpd/{}", MBSTF_NAME, MBSTF_VERSION, MHD_get_version()));
-    auto server = std::make_unique<MbsAsServer>(mbsAs.address.value(), registry, header, std::chrono::seconds(60), mbsAs.tls);
+    auto server = std::make_unique<MbsAsServer>(mbsAs.address.value(), registry, header, std::chrono::seconds(60), mbsAs.tls, mbsAsIngest, mbsAsPull);
     if (!server->running()) {
         ogs_error("The MBS AS is not running: the address configured at mbstf.mbsAs could not be used%s. Objects are not kept for repair.",
                   mbsAs.tls.has_value() ? ", or its TLS certificate and key could not (it is not started as cleartext HTTP)" : "");
@@ -315,6 +607,32 @@ void Context::startMbsAs()
     }
     m_mbsAsServer = std::move(server);
     repairRegistry = registry;
+    if (!RepairExposure::baseUrl()) {
+        /* A session that is ingested by pull is told the endpoint of the MBSTF, which is the address that its MBS AS server listens on when the
+           operator does not name another; a wildcard address is not one that an MBS AS can reach.
+           Basis: 3GPP TS 26.502 V19.6.0, clause 5.3. */
+        const auto *address = reinterpret_cast<const struct sockaddr *>(&*mbsAs.address);
+        char host[INET6_ADDRSTRLEN] = "";
+        bool wildcard = false;
+        if (address->sa_family == AF_INET6) {
+            const auto *in6 = reinterpret_cast<const struct sockaddr_in6 *>(address);
+            wildcard = IN6_IS_ADDR_UNSPECIFIED(&in6->sin6_addr);
+            inet_ntop(AF_INET6, &in6->sin6_addr, host, sizeof(host));
+        } else {
+            const auto *in4 = reinterpret_cast<const struct sockaddr_in *>(address);
+            wildcard = in4->sin_addr.s_addr == htonl(INADDR_ANY);
+            inet_ntop(AF_INET, &in4->sin_addr, host, sizeof(host));
+        }
+        if (wildcard) {
+            ogs_warn("mbstf.mbsAs listens on a wildcard address that an MBS AS cannot fetch from: set mbstf.repairExposureBaseUrl, or a session that is ingested by pull is given no endpoint");
+        } else {
+            RepairExposure::baseUrl(std::format("{}://{}{}{}:{}", m_mbsAsServer->tlsEnabled() ? "https" : "http", address->sa_family == AF_INET6 ? "[" : "", host,
+                                                address->sa_family == AF_INET6 ? "]" : "", static_cast<unsigned>(m_mbsAsServer->port())));
+        }
+    }
+    RepairExposure::served(true);
+    if (mbsAsPull.enabled()) ogs_info("MBS AS fetches the objects it does not hold from the MBSTF endpoint of mbstf.mbsAsPull");
+    if (mbsAsIngest.enabled) ogs_info("MBS AS takes the objects that an MBSTF publishes to it (PUT or POST) from the clients of mbstf.mbsAsIngest.allowFrom");
     ogs_info("MBS AS listening on port %u (%s); objects are kept %lld s, at most %zu octets per Distribution Session",
              static_cast<unsigned>(m_mbsAsServer->port()), m_mbsAsServer->tlsEnabled() ? "HTTPS" : "HTTP", static_cast<long long>(repairRetention.count()), repairMaxOctetsPerSession);
 }
@@ -387,6 +705,77 @@ void Context::parseCacheControl(Open5GSYamlIter &iter) {
     }
 }
 
+static RedirectControl::Target parseRedirectTarget(const std::string &where, Open5GSYamlIter &iter, std::optional<std::string> *dist_session_id)
+{
+    RedirectControl::Target target;
+    bool has_api_root = false;
+    bool has_nf_instance_id = false;
+    std::optional<std::string> id;
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter value_iter(iter);
+        if (value_iter.type() != YAML_SCALAR_NODE) throw std::out_of_range(std::format("Bad configuration node at {}.{}", where, key));
+        const std::string value(value_iter.value() ? value_iter.value() : "");
+        if (key == "apiRoot") {
+            if (!RedirectControl::apiRootValid(value)) {
+                throw std::out_of_range(std::format("Bad configuration value at {}.apiRoot: \"{}\" is not the apiRoot of an HTTP or HTTPS server", where, value));
+            }
+            target.apiRoot = RedirectControl::normalisedApiRoot(value);
+            has_api_root = true;
+        } else if (key == "nfInstanceId") {
+            static const std::regex uuid("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+            if (!std::regex_match(value, uuid)) throw std::out_of_range(std::format("Bad configuration value at {}.nfInstanceId: \"{}\" is not a UUID", where, value));
+            target.nfInstanceId = value;
+            has_nf_instance_id = true;
+        } else if (key == "nfServiceInstanceId") {
+            if (value.empty() || value.find_first_of(" \t;,\"") != std::string::npos) {
+                throw std::out_of_range(std::format("Bad configuration value at {}.nfServiceInstanceId: \"{}\" is not a token", where, value));
+            }
+            target.nfServiceInstanceId = value;
+        } else if (key == "permanent") {
+            if (value != "true" && value != "false") throw std::out_of_range(std::format("Bad configuration value at {}.permanent: \"{}\" is not true or false", where, value));
+            target.permanent = value == "true";
+        } else if (key == "distSessionId" && dist_session_id) {
+            if (value.empty() || value.find('/') != std::string::npos) throw std::out_of_range(std::format("Bad configuration value at {}.distSessionId: \"{}\"", where, value));
+            id = value;
+        } else {
+            ogs_warn("Unknown key `%s.%s` in configuration", where.c_str(), key.c_str());
+        }
+    }
+    if (!has_api_root) throw std::out_of_range(std::format("Missing configuration value at {}.apiRoot", where));
+    /* Every redirect has to indicate the new MBSTF in the header, so a target that does not name its NF instance is refused.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.10. */
+    if (!has_nf_instance_id) throw std::out_of_range(std::format("Missing configuration value at {}.nfInstanceId", where));
+    if (dist_session_id) {
+        if (!id) throw std::out_of_range(std::format("Missing configuration value at {}.distSessionId", where));
+        *dist_session_id = id;
+    }
+    return target;
+}
+
+void Context::parseRedirect(Open5GSYamlIter &iter)
+{
+    while (iter.next()) {
+        const std::string key(iter.key());
+        Open5GSYamlIter child(iter);
+        if (key == "create") {
+            if (child.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.redirect.create");
+            RedirectControl::createTarget(parseRedirectTarget("mbstf.redirect.create", child, nullptr));
+        } else if (key == "sessions") {
+            if (child.type() != YAML_SEQUENCE_NODE) throw std::out_of_range("Bad configuration node at mbstf.redirect.sessions");
+            while (child.next()) {
+                Open5GSYamlIter entry(child);
+                if (entry.type() != YAML_MAPPING_NODE) throw std::out_of_range("Bad configuration node at mbstf.redirect.sessions");
+                std::optional<std::string> id;
+                const RedirectControl::Target target = parseRedirectTarget("mbstf.redirect.sessions", entry, &id);
+                RedirectControl::sessionTarget(*id, target);
+            }
+        } else {
+            ogs_warn("Unknown key `mbstf.redirect.%s` in configuration", key.c_str());
+        }
+    }
+}
+
 void Context::parseManifestHandlerGlobals(const std::string &pc_key, Open5GSYamlIter &iter)   {
     while (iter.next()) {
         std::string mhg_key(iter.key());
@@ -400,6 +789,25 @@ void Context::parseManifestHandlerGlobals(const std::string &pc_key, Open5GSYaml
                 }
             } else {
                 throw std::out_of_range(std::format("Bad configuration data type for mbstf.{}.{}: Value is not a duration", pc_key, mhg_key));
+            }
+        } else if (mhg_key == "distributionOffset" || mhg_key == "cleanUpTime") {
+            Open5GSYamlIter duration_iter(iter);
+            if (duration_iter.type() != YAML_SCALAR_NODE) {
+                throw std::out_of_range(std::format("Bad configuration data type for mbstf.{}.{}: Value is not a duration", pc_key, mhg_key));
+            }
+            std::chrono::milliseconds duration;
+            try {
+                duration = parseDuration(duration_iter.value());
+            } catch (std::out_of_range &ex) {
+                throw std::out_of_range(std::format("Bad configuration data type for mbstf.{}.{}: {}", pc_key, mhg_key, ex.what()));
+            }
+            if (duration.count() < 0) {
+                throw std::out_of_range(std::format("Bad configuration value for mbstf.{}.{}: The duration is negative", pc_key, mhg_key));
+            }
+            if (mhg_key == "distributionOffset") {
+                manifestGlobals.distributionOffset = duration;
+            } else {
+                manifestGlobals.cleanUpTime = duration;
             }
         } else {
             ogs_warn("Unknown configuration key mbstf.%s.%s", pc_key.c_str(), mhg_key.c_str());

@@ -27,6 +27,7 @@
 #include "PacketPacketisation.hh"
 #include "PacketScheduler.hh"
 #include "SsmPort.hh"
+#include "TrafficClass.hh"
 #include "utilities.hh"
 #include "openapi/model/CreateReqData.h"
 #include "openapi/model/DistSession.h"
@@ -106,7 +107,10 @@ void PacketController::establishInactiveInputs()
             try {
                 m_ingester = PacketIngester(listen, remote, is_encap);
             } catch (const std::error_condition &ex) {
+                /* The session cannot take its packets, so it is reported as one that failed to start (see Controller::ingestFailedDuringSetUp()).
+                   Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.8.1. */
                 ogs_error("Unable to create PacketIngester: %s", ex.message().c_str());
+                m_ingestFailedDuringSetUp = true;
                 return;
             }
             publish_ingest_address(pkt_distr_data, m_ingester.localSockAddr(), is_encap);
@@ -123,9 +127,20 @@ void PacketController::establishInactiveInputs()
     m_scheduler.stop();
 }
 
+bool PacketController::requiresInitialData() const
+{
+    return App::self().context()->packetSessionRequiresFirstPacket;
+}
+
 void PacketController::establishActiveInputs()
 {
     /* Established state for DistSession */
+    if (requiresInitialData()) {
+        /* The first packet is what makes the session ESTABLISHED. Basis: 3GPP TS 26.502 V19.6.0, clause 4.6.1. */
+        m_ingester.onFirstPacket([this]() { distributionSession().initialDataIngested(); });
+    } else {
+        m_ingester.onFirstPacket(nullptr);
+    }
     m_ingester.start();
 }
 
@@ -146,6 +161,7 @@ void PacketController::activateOutput()
             std::shared_ptr<TunnelAddress> no_tunnel;
             std::shared_ptr<struct sockaddr> tunnel_endpoint = make_shared_sockaddr(distribution_session.getTunnel().value_or(no_tunnel));
             m_scheduler = PacketScheduler(burst_bits, abr, max_buffer, tunnel_endpoint.get(), m_packetiser.get());
+            m_scheduler.trafficClass(trafficClass());
         }
         m_scheduler.start();
     } else {
@@ -317,7 +333,15 @@ void PacketController::reconfigurePacketIngester()
 
 void PacketController::reconfigurePacketScheduler()
 {
+    m_scheduler.trafficClass(trafficClass());
     m_scheduler.reconfigure();
+}
+
+std::optional<uint8_t> PacketController::trafficClass() const
+{
+    const auto &create_req_data = distributionSession().distributionSessionReqData();
+    if (!create_req_data || !create_req_data->getDistSession()) return std::nullopt;
+    return traffic_class_of_dscp_marking(create_req_data->getDistSession()->getDscpMarking());
 }
 
 // Local functions

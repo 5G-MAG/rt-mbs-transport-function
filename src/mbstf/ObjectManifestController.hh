@@ -91,6 +91,9 @@ protected:
     virtual void manifestUpdated() {};
     /* Called once the manifest handler has been made from the first manifest received. */
     virtual void manifestHandlerCreated() {};
+    /* Called with the manifest handler made from the first manifest received before it is given to the controller, so before the ingest
+       worker can ask it for anything. */
+    virtual void configureManifestHandler(ManifestHandler &manifest_handler) {};
     virtual void validateUpdate() override;
     virtual bool includeManifest() { return false; };
     /* The ManifestHandlerSuitability flags of the handlers this mode may use; carousel by default. */

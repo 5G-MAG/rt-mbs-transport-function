@@ -5,7 +5,7 @@
  ******************************************************************************/
 
 /* Covers repairObjectOf(): the path an object is hosted under and the octets hosted, for an object sent as it is
- * (TS 26.517 V19.2.0 clause 6.2.4.4 and clause 10.2.3). An object with a content encoding is not hosted, as the MBSTF does not send one.
+ * (TS 26.517 V19.2.0 clause 6.2.4.4 and clause 10.2.3), and for one whose FDT entry has the content encoding gzip, which is hosted gzipped.
  */
 
 #include <chrono>
@@ -15,6 +15,11 @@
 #include <string>
 #include <vector>
 
+#include <algorithm>
+
+#include <zlib.h>
+
+#include <File.h>
 #include <Transmitter.h>
 
 #include "common.hh"
@@ -39,6 +44,26 @@ static void check(bool ok, const std::string &what)
 }
 
 static const std::chrono::system_clock::time_point MODIFIED{std::chrono::seconds{1700000000}};
+
+/* The octets that a gzip stream holds, empty when it is not one. */
+static ObjectStore::ObjectData gunzip(const std::vector<unsigned char> &gz)
+{
+    z_stream zs{};
+    if (inflateInit2(&zs, 15 | 16) != Z_OK) return {};
+    ObjectStore::ObjectData out;
+    zs.next_in = const_cast<Bytef *>(reinterpret_cast<const Bytef *>(gz.data()));
+    zs.avail_in = static_cast<uInt>(gz.size());
+    unsigned char chunk[4096];
+    int status = Z_OK;
+    while (status == Z_OK) {
+        zs.next_out = chunk;
+        zs.avail_out = sizeof(chunk);
+        status = inflate(&zs, Z_NO_FLUSH);
+        out.insert(out.end(), chunk, chunk + (sizeof(chunk) - zs.avail_out));
+    }
+    inflateEnd(&zs);
+    return status == Z_STREAM_END ? out : ObjectStore::ObjectData();
+}
 
 /* A stored object of 2000 compressible octets whose FDT entry has the given location. */
 static std::shared_ptr<ObjectStore::Object> stored(const std::string &location, const std::optional<std::string> &dist_base = std::nullopt, bool with_description = true)
@@ -80,14 +105,41 @@ int main(int argc, char *argv[])
         check(repairObjectOf(none) && repairObjectOf(none)->object.entityTag.empty(), "an object with no entity tag anywhere is hosted without one");
     }
 
+    /* An object whose FDT entry has a gzip content encoding: case b3e0d434101e of board card 300.
+     *
+     * TS 26.517 V19.3.0 clause 6.2.4.4: “Additionally, if the File@Content-Encoding attribute is present in the FDT Instance document and is set to the value gzip, then a ".gz" extension shall be appended to the path part of the repair object's location prior to the query part of the URL, if any. In this case, the GZipped [41] version of the repair object shall be hosted on the MBS AS.”
+     */
+    {
+        auto g = stored("https://dist.example/live/seg/1.m4s?x=1", dist);
+        g->second.fluteFileDescription()->set_etag("\"tag-gz\"");
+        g->second.fluteFileDescription()->set_compression(FD::CompressionAlgorithm::COMPRESSION_GZIP);
+        auto r = repairObjectOf(g);
+        check(r && r->path == "/seg/1.m4s.gz", "the gzipped copy is hosted at the path with .gz appended, before the query part");
+        check(r && r->object.data && r->object.data.get() != &g->first, "the octets hosted are the gzipped copy, not those of the object store");
+        check(r && r->object.entityTag == "\"tag-gz\"" && r->object.mediaType == "application/gzip" && r->object.lastModified == MODIFIED,
+              "with the entity tag of the FDT entry, which the client sends with a byte range request, and the media type of a gzip file");
+        check(r && r->object.data && gunzip(*r->object.data) == g->first, "the copy is the gzip of the object: it decompresses to the object");
+        LibFlute::FecOti oti{};
+        oti.encoding_id = LibFlute::FecScheme::CompactNoCode;
+        oti.encoding_symbol_length = 512;
+        oti.max_source_block_length = 64;
+        auto plain = g->first;
+        LibFlute::File sent(1, oti, "https://dist.example/live/seg/1.m4s", "video/mp4", 0, reinterpret_cast<char *>(plain.data()), plain.size(), true);
+        LibFlute::FileDeliveryTable::FileEntry entry{};
+        entry.content_encoding = "gzip";
+        entry.content_length = plain.size();
+        sent.adopt_fdt_metadata(entry);
+        sent.encode();
+        check(r && r->object.data && r->object.data->size() == sent.meta().fec_oti.transfer_length &&
+                  std::equal(r->object.data->begin(), r->object.data->end(), reinterpret_cast<const unsigned char *>(sent.buffer())),
+              "the octets are those that rt-libflute sends for the entry, so that a byte range of the copy addresses what was sent");
+    }
+
     /* Nothing to host. */
     {
-        auto g = stored("https://dist.example/live/seg/1.m4s", dist);
-        g->second.fluteFileDescription()->set_compression(FD::CompressionAlgorithm::COMPRESSION_GZIP);
-        check(!repairObjectOf(g), "an object whose FDT entry has a gzip content encoding is not hosted: nothing specifies the octets of its copy that this sender has");
         auto d = stored("https://dist.example/live/seg/1.m4s", dist);
         d->second.fluteFileDescription()->set_compression(FD::CompressionAlgorithm::COMPRESSION_DEFLATE);
-        check(!repairObjectOf(d), "nor one with another encoding");
+        check(!repairObjectOf(d), "an object with another content encoding is not hosted: nothing specifies the octets of its copy");
         auto unpackaged = repairObjectOf(stored("https://dist.example/live/seg/1.m4s", dist, false));
         check(unpackaged && unpackaged->path == "/seg/1.m4s", "an object not yet queued for sending is hosted under the path its location will give it");
         auto swapped = stored("http://origin/live/seg/1.m4s", std::string("https://dist.example/live/"), false);

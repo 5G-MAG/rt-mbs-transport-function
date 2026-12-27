@@ -12,6 +12,7 @@
  */
 
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <iostream>
 #include <list>
@@ -33,6 +34,7 @@
 #include "ObjectController.hh"
 #include "ObjectListController.hh"
 #include "ObjectPackager.hh"
+#include "ObjectProtection.hh"
 #include "ObjectStore.hh"
 #include "SsmPort.hh"
 
@@ -192,6 +194,9 @@ bool ObjectListPackager::updateFluteInfo(const SsmPort &ssm_port, uint32_t rateL
         m_transmitter->udp_tunnel_address(m_tunnelEndpoint);
     }
 
+    /* the dscpMarking of the session may have changed */
+    applyTrafficClass();
+
     return true;
 }
 
@@ -233,6 +238,7 @@ void ObjectListPackager::doObjectPackage() {
                Uncaught on this worker thread, that ended the process. Reported like the FEC rejection
                above, so the Distribution Session is marked INACTIVE, and the worker stops. */
             try {
+            m_fecRepairPercent = content_fec_oti ? fec_redundancy_level : 0;
             m_transmitter.reset(new LibFlute::Transmitter(
                     ssm_port.destinationAddress(),
                     static_cast<short>(ssm_port.port()),
@@ -247,6 +253,7 @@ void ObjectListPackager::doObjectPackage() {
                     content_fec_oti,
                     LibFlute::Profile::MBS,
                     fec_redundancy_level));
+            configureNewTransmitter();
             } catch (const std::exception &err) {
                 ogs_error("Cannot create the FLUTE Transmitter, not transmitting: %s", err.what());
                 ObjectPackager::PackagingFailedEvent packaging_failed(
@@ -305,7 +312,9 @@ void ObjectListPackager::doObjectPackage() {
         std::string location;
         m_currentObject = item.object();
         m_queuedObjectId = m_currentObject->second.objectId();
-        std::vector<unsigned char> &objData = m_currentObject->first;
+        /* What the FLUTE file holds: the object, or its DCF when the objects of the session are protected. */
+        const objectprotection::Form sendForm(objectprotection::sendForm(m_currentObject));
+        const std::vector<unsigned char> &objData = *sendForm.data;
         ObjectStore::Metadata &metadata = m_currentObject->second;
         std::string obj_ingest_base_url = metadata.objIngestBaseUrl().value_or(std::string());
         std::string obj_distribution_base_url = metadata.objDistributionBaseUrl().value_or(std::string());
@@ -345,15 +354,16 @@ void ObjectListPackager::doObjectPackage() {
 
             m_queued = true;
 
-            // File@Expires is capped at the object's availability end time; see fileExpiryTime() for
-            // why. The 60s fallback is the pre-existing behaviour for an object whose
-            // ingest response carried no expiry, and rests on no clause.
+            // File@Expires is no later than the object's availability start time, and no later than its end time.
+            // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
+            // The 60s fallback is the pre-existing behaviour for an object whose ingest response carried no expiry, and rests on no clause.
             const auto now = time_type::clock::now();
-            const auto &ctx = App::self().context();
+            const auto min_expiry = minimumObjectExpiry();
             const auto expires_at = fileExpiryTime(metadata.cacheExpires(), metadata.availabilityEndTime(),
                                                    now + 60s,
-                                                   ctx ? std::optional<time_type>(now + ctx->minimumObjectExpiry)
-                                                       : std::nullopt);
+                                                   min_expiry ? std::optional<time_type>(now + *min_expiry)
+                                                              : std::nullopt,
+                                                   metadata.availabilityStartTime());
             file_desc->set_expiry_time(expires_at);
 
             // TS 26.517 V18.6.0 clause 6.2.3.5: "-The Cache-Control@Expires attribute shall be used to
@@ -365,11 +375,21 @@ void ObjectListPackager::doObjectPackage() {
                 file_desc->set_cache_expiry_time(*availability_end);
             }
 
-            file_desc->set_content_type(metadata.mediaType());
+            file_desc->set_content_type(sendForm.mediaType);
 
             const auto &entity_tag = metadata.entityTag();
             if (entity_tag) {
                 file_desc->set_etag(entity_tag.value());
+            }
+
+            // The sending cannot be sped up, so an object that cannot reach the client by its availability start time is reported.
+            // Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5.
+            const auto &availability_start = metadata.availabilityStartTime();
+            const bool sent_before = metadata.lastSent().time_since_epoch().count() != 0; /* a repeat of an object is not late for its first availability */
+            if (availability_start && !sent_before && !canBeDeliveredByAvailabilityStart(now, objData.size(), rateLimit(), m_fecRepairPercent, *availability_start)) {
+                ogs_warn("The object %s (%zu octets) cannot be sent at %u kbit/s by its availability start time, which is %lld ms away: raise the bit rate or the distribution offset",
+                         location.c_str(), objData.size(), rateLimit(),
+                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(*availability_start - now).count()));
             }
 
             m_queuedToi = m_transmitter->send(file_desc);
@@ -396,6 +416,27 @@ void ObjectListPackager::doObjectPackage() {
     m_io.run_one();
 }
 
+std::chrono::milliseconds ObjectListPackager::transmissionTime(size_t object_octets, uint32_t rate_limit_kbps, uint32_t fec_repair_percent)
+{
+    if (rate_limit_kbps == 0) return std::chrono::milliseconds(0);
+    const double bits = static_cast<double>(object_octets) * 8.0 * (1.0 + static_cast<double>(fec_repair_percent) / 100.0);
+    return std::chrono::milliseconds(static_cast<long long>(std::ceil(bits / static_cast<double>(rate_limit_kbps))));
+}
+
+bool ObjectListPackager::canBeDeliveredByAvailabilityStart(const time_type &start_of_transmission, size_t object_octets, uint32_t rate_limit_kbps,
+                                                           uint32_t fec_repair_percent, const time_type &availability_start_time)
+{
+    return start_of_transmission + std::chrono::duration_cast<time_type::duration>(transmissionTime(object_octets, rate_limit_kbps, fec_repair_percent))
+                <= availability_start_time;
+}
+
+std::optional<std::chrono::milliseconds> ObjectListPackager::minimumObjectExpiry() const
+{
+    const auto &ctx = App::self().context();
+    if (ctx) return ctx->minimumObjectExpiry;
+    return std::nullopt;
+}
+
 void ObjectListPackager::sortListByPolicy() {
     m_packageItems.sort([](const PackageItem &a, const PackageItem &b) {
         if (a.deadline().has_value() && b.deadline().has_value()) {
@@ -415,6 +456,8 @@ void ObjectListPackager::flushQueue()
 {
     std::lock_guard<std::recursive_mutex> lock(*m_packageItemsMutex);
     m_packageItems.clear();
+    /* A collection kept described after it was sent is no longer described once it is flushed. */
+    if (retainTransmittedInFdt()) withdrawAllFromFdt();
 }
 
 bool ObjectListPackager::deactivate()

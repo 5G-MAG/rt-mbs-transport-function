@@ -19,6 +19,7 @@
 #include <iostream>
 #include <string>
 #include <mutex>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -46,6 +47,8 @@ public:
     unsigned long getCacheControlMaxAge() const;
     unsigned long getAge() const;
     int getResponseCode() const;
+    /** When the first byte of the response of the last request was received, if it was. */
+    const std::optional<date_time_type> &getFirstByteTime() const { return m_firstByteTime; };
 
     void abortFetch();
 
@@ -63,14 +66,17 @@ private:
     void processHeaderLine(std::string_view &header_line);
     static size_t headerCallback(char* buffer, size_t size, size_t numberOfItems, void* userData);
     static size_t writeCallback(void* contents, size_t memberSize, size_t numberOfMembers, void* userData);
+    static int progressCallback(void *userData, curl_off_t downloadTotal, curl_off_t downloaded, curl_off_t uploadTotal, curl_off_t uploaded);
 
     CURL* m_curl;
+    std::atomic_bool m_aborted{false};
     int m_hdrState;
     std::vector<unsigned char> m_receivedData;
     std::string m_etag;
     std::string m_contentType;
     date_time_type m_lastModified;
     std::string m_effectiveUrl;
+    std::optional<date_time_type> m_firstByteTime;
     std::string m_userAgent;
     std::string m_protocol;
     int m_statusCode;

@@ -27,6 +27,8 @@
 #include <vector>
 
 #include "MbsAsServer.hh"
+#include "QueryParameterRules.hh"
+#include "UpdateResponseRules.hh"
 #include "RepairRegistry.hh"
 
 #include "ogs-sbi.h"
@@ -83,6 +85,19 @@ public:
         std::optional<struct sockaddr_storage> address; /* mbstf.mbsAs, the first one configured: where the MBS AS listens */
         std::optional<MbsAsServer::TlsFiles> tls;       /* its tls: block, when it has one: the MBS AS then serves HTTPS only */
     } mbsAs;
+    /* mbstf.mbsAsIngest: whether the MBS AS takes the objects that an MBSTF publishes to it, and from which clients; off unless it is given */
+    MbsAsIngest::Settings mbsAsIngest;
+    /* mbstf.mbsAsPull: where the MBS AS fetches the objects that it does not hold from, when it ingests by pull; off unless it is given */
+    MbsAsPull::Settings mbsAsPull;
+    /* mbstf.packetFec: what a Packet Distribution Session that has fecInformation takes from the operator for the MBMS FEC scheme (TS 26.346 clause 8.2.2):
+       the symbol size T and the maximum source block length MSBL of the FEC Object Transmission Information, which the Session Description of the
+       service has to give to the receivers, how long a source block may stay open, and the destination UDP port of the FEC repair packets. */
+    struct PacketFecOptions {
+        uint16_t symbolSize = 512;
+        uint16_t maxSourceBlockLength = 1000;
+        unsigned sourceBlockMilliseconds = 1000;
+        std::optional<uint16_t> repairPort;         /* unset: the port next to the destination port of the flow */
+    } packetFec;
     /* How long an object is kept for repair after it was stored, and the most octets kept for one Distribution Session. Both are set by
        mbstf.repairRetentionSeconds and mbstf.repairMaxOctetsPerSession. The defaults are the operator's to change: the retention has to outlast the
        back-off time of the clients (the MBSF announces it) plus the repair itself, and the octet limit is what a session may use. */
@@ -118,6 +133,14 @@ public:
         std::optional<struct sockaddr_storage> address; /* the first one configured */
         std::optional<std::string> advertise;           /* the address to give the Application Provider, if one is given */
     } packetIngest; /**< mbstf.packetIngest: with a fixed port, one socket serves every unicast packet ingest session */
+    /** The success response to the PATCH of a Distribution Session (mbstf.updateResponse): 200 with the representation, the default, or 204 with no content.
+     *  Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.3.1. */
+    updateresponse::Style updateResponseStyle = updateresponse::Style::REPRESENTATION;
+
+    /** Whether a request with a query parameter is rejected when its method is safe (mbstf.unsupportedQueryParameters, ignore by default); the API has no query parameter, and a
+     *  request with a method that is not safe is rejected whatever this says.
+     *  Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.9. */
+    bool rejectUnsupportedQueryParameters = false;
     struct {
         unsigned int distMaxAge;
         unsigned int defaultObjectMaxAge; // Use if not given by push/pull resource Cache-Control.
@@ -203,6 +226,21 @@ public:
      * carousel objects. No clause names a value: it is an operator setting (mbstf.minimumObjectExpiry).
      */
     std::chrono::milliseconds minimumObjectExpiry;
+    /** Whether an Object Distribution Session that pulls its objects is reported ESTABLISHED only once its first object has been ingested.
+     *
+     * TS 26.502 V19.6.0 clause 5.3 (step 13, NOTE 2) leaves it to the provisioned method and its configuration whether success of the establishment
+     * is a network association with the MBS Application Provider or the ingest of an initial object. Nothing in the Nmbstf API
+     * provisions the choice, so it is the operator's (mbstf.objectSessionRequiresInitialObject), and false by default: the session is ESTABLISHED
+     * as the ingest is started, as it always was.
+     */
+    bool objectSessionRequiresInitialObject;
+    /** Whether a Packet Distribution Session is reported ESTABLISHED only once the first packet has been received through its ingest tunnel.
+     *
+     * TS 26.502 V19.6.0 clause 4.6.1 (NOTE) says that establishing the ingest of the Packet Distribution Method may require a data ingest tunnel to be
+     * established and at least one data packet to be received through it. As for objectSessionRequiresInitialObject, the choice is the operator's
+     * (mbstf.packetSessionRequiresFirstPacket) and false by default.
+     */
+    bool packetSessionRequiresFirstPacket;
     static constexpr std::chrono::milliseconds kDefaultMinimumObjectExpiry{10000};
     struct {
         /** The maximum time allowed before the manifest will be transmitted again
@@ -210,10 +248,19 @@ public:
          * This may be overridden my ManifestHandler specific class configuration.
          */
         std::optional<std::chrono::milliseconds> manifestRepetitionRate = std::nullopt;
+        /** The distribution offset of the segment streaming operating mode (mbstf.manifestHandler.distributionOffset): the time after the
+         * reception of the first byte of an object at which the object is available to the MBS Client (counted from the time that a DASH MPD gives
+         * for the object, if that is later). None is an offset of zero, and for an object of a DASH MPD the time that the MPD gives.
+         * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
+        std::optional<std::chrono::milliseconds> distributionOffset = std::nullopt;
+        /** The clean-up time of the segment streaming operating mode (mbstf.manifestHandler.cleanUpTime): the time after the reception of the
+         * first byte of an object at which the object is no longer available, in place of the time that a DASH MPD gives. None gives the object
+         * no availability end time, and for an object of a DASH MPD the time that the MPD gives.
+         * Basis: 3GPP TS 26.517 V19.3.0, clause 6.2.3.5. */
+        std::optional<std::chrono::milliseconds> cleanUpTime = std::nullopt;
     } manifestGlobals; //< ManifestHandler global configuration (can be overridden by ManifestHandler implement specific config)
-    // TS 29.500 V18.10.0 cl.5.2.7.2/table 5.2.7.1-1: 413 (Payload Too Large) is mandatory for
-    // PATCH and POST. No clause, and no MBSTF documented default, names a byte limit
-    // -- unset means no limit is enforced, as before this option existed.
+    // TS 29.500 V19.7.1 cl.5.2.7.2/table 5.2.7.1-1: 413 (Content Too Large) is mandatory for PATCH and POST. No
+    // configuration key sets this limit; unset, the 16 million octets that TS 29.501 V19.5.0 cl.6.2 allows a JSON body apply.
     std::optional<size_t> maxRequestBodySize;
 
     /** Parse a configuration time duration string
@@ -232,6 +279,12 @@ public:
 private:
     std::unique_ptr<MbsAsServer> m_mbsAsServer; /* destroyed before the Distribution Sessions, which only stops serving; the registry outlives it */
     void parseCacheControl(Open5GSYamlIter &iter);
+    void parseRedirect(Open5GSYamlIter &iter);
+    void parseMbsAsIngest(Open5GSYamlIter &iter);
+    void parseMbsAsPull(Open5GSYamlIter &iter);
+    void parsePacketFec(Open5GSYamlIter &iter);
+    void parseObjectProtection(Open5GSYamlIter &iter);
+    void parseBroadcastRepair(Open5GSYamlIter &iter);
     void parseManifestHandlerGlobals(const std::string &pc_key, Open5GSYamlIter &iter);
     void parseConfiguration(std::string &pc_key, Open5GSYamlIter &iter);
     int checkForAddr(ogs_socknode_t *node);
