@@ -143,7 +143,7 @@ int main(int argc, char **argv)
         check(again.answered && again.status == 201, what + "another subscription is created (201, got " + std::to_string(again.status) + ")");
         const Reply released = request("DELETE", url + "/" + id);
         never_gateway = never_gateway && released.status != 502 && released.status != 504;
-        /* The answer to the DELETE is not asserted: with an origin that keeps answering 503 or 429 the daemon sometimes does not answer it within the 30 seconds of the client, which is outside this case. */
+        check(released.answered && released.status == 204, what + "the session is deleted (204, got " + std::to_string(released.status) + ")");
         check(never_gateway && activate.status != 502 && activate.status != 504 && created.status != 502 && subscription.status != 502, what + "no request of the API was answered 502 or 504");
     }
 

@@ -19,6 +19,7 @@
 #include <iostream>
 #include <string>
 #include <mutex>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -65,8 +66,10 @@ private:
     void processHeaderLine(std::string_view &header_line);
     static size_t headerCallback(char* buffer, size_t size, size_t numberOfItems, void* userData);
     static size_t writeCallback(void* contents, size_t memberSize, size_t numberOfMembers, void* userData);
+    static int progressCallback(void *userData, curl_off_t downloadTotal, curl_off_t downloaded, curl_off_t uploadTotal, curl_off_t uploaded);
 
     CURL* m_curl;
+    std::atomic_bool m_aborted{false};
     int m_hdrState;
     std::vector<unsigned char> m_receivedData;
     std::string m_etag;

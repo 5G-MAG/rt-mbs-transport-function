@@ -204,7 +204,8 @@ public:
 
 protected:
     virtual void doObjectIngest();
-    virtual void cancelWorker() { m_ingestItemsCondVar.notify_all(); };
+    /* Ends the transfer that the worker has in flight (it waits for the origin for as long as the download timeout otherwise) and wakes the worker. */
+    virtual void cancelWorker();
     void emitObjectPullIngestFailedEvent(const IngestItem &item, const std::string &fetch_url, IngestFailedEvent::FailureType fail_type);
 
 private:

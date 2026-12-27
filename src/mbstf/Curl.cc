@@ -129,6 +129,9 @@ long Curl::__get(const std::string& url, std::chrono::milliseconds timeout, cons
         curl_easy_setopt(m_curl, CURLOPT_HEADERFUNCTION, headerCallback);
         curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, &m_receivedData);
         curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, writeCallback);
+        curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(m_curl, CURLOPT_XFERINFODATA, this);
+        curl_easy_setopt(m_curl, CURLOPT_XFERINFOFUNCTION, progressCallback);
         if (m_userAgent.empty()) {
             /* The version after the product identifier is the specification's, not this
                implementation's. TS 26.517 V18.6.0 clause 8.2.3.2.1: “The optional product-version
@@ -289,12 +292,14 @@ int Curl::getResponseCode() const
 
 void Curl::abortFetch()
 {
-    if (!m_curl) return;
-    curl_socket_t sockfd;
-    CURLcode res = curl_easy_getinfo(m_curl, CURLINFO_ACTIVESOCKET, &sockfd);
-    if (res == CURLE_OK) {
-        close(sockfd);
-    }
+    /* The transfer is ended by the progress callback of libcurl, which runs while it waits for the origin, so that a DELETE of the session is not held by a slow origin.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.4.1. */
+    m_aborted = true;
+}
+
+int Curl::progressCallback(void *userData, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+    return static_cast<Curl*>(userData)->m_aborted ? 1 : 0;
 }
 
 bool Curl::extractProtocolAndStatusCode(std::string_view &header_line)

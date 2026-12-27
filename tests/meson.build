@@ -377,3 +377,8 @@ test('test_mtk_generation',
 test('test_inbound_server_errors',
     executable('testInboundServerErrors', 'test_1279e15560da_inbound_server_errors.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# A DELETE of a Distribution Session is answered at once while the pull of its objects waits for a slow origin, see the test's own file comment.
+test('test_delete_during_pull',
+    executable('testDeleteDuringPull', 'test_1279e15560da_delete_during_pull.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

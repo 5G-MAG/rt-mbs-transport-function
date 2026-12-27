@@ -38,11 +38,15 @@ MBSTF_NAMESPACE_START
 void ObjectController::abortIngest()
 {
     if (m_pushIngester) m_pushIngester->abort();
+    /* The ingesters are aborted with the list unlocked: their abort waits for the thread of their events, which takes this mutex for a failed pull, and a DELETE would wait for ever.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.4.1. */
+    std::list<std::shared_ptr<PullObjectIngester>> pull_ingesters;
     {
         std::lock_guard<decltype(m_pullObjectIngestersMutex)> lock(m_pullObjectIngestersMutex);
-        for (auto &ingester : m_pullIngesters) {
-            if (ingester) ingester->abort();
-        }
+        pull_ingesters = m_pullIngesters;
+    }
+    for (auto &ingester : pull_ingesters) {
+        if (ingester) ingester->abort();
     }
     /* The object store carries its own asynchronous event thread, for the same reason and with
        the same deadline as the ingesters' own. */

@@ -233,9 +233,20 @@ void PullObjectIngester::sortListByPolicy() {
     });
 }
 
+void PullObjectIngester::cancelWorker() {
+    {
+        std::lock_guard<std::recursive_mutex> lock(*m_ingestItemsMutex);
+        if (m_curl) m_curl->abortFetch();
+    }
+    m_ingestItemsCondVar.notify_all();
+}
+
 void PullObjectIngester::doObjectIngest() {
-    if (!m_curl) {
-        m_curl = std::make_shared<Curl>();
+    {
+        std::lock_guard<std::recursive_mutex> lock(*m_ingestItemsMutex);
+        if (!m_curl) {
+            m_curl = std::make_shared<Curl>();
+        }
     }
 
     {
@@ -299,6 +310,13 @@ void PullObjectIngester::doObjectIngest() {
             }
 
             // Check the result
+            if (bytesReceived < 0 && workerCancelled()) {
+                /* The transfer was ended for the release of the session, so no failure is reported for it and nothing is fetched again.
+                   Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.4.1. */
+                m_ingestItemsMutex->lock();
+                m_fetchInProgress = false;
+                return;
+            }
             if (bytesReceived >= 0) {
                 ogs_debug("Received %ld bytes of data", bytesReceived);
                 std::string fetched_url = URI(m_curl->getPermanentRedirectUrl()).resolveUsingBaseURLs(std::list<BaseURL>{BaseURL(item.url())}).str();
