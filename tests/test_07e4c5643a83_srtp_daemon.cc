@@ -63,21 +63,21 @@ static int udpSocket(const char *address, unsigned &port)
     return fd;
 }
 
-static std::string packetSession(unsigned source_port, unsigned tunnel_port)
+static std::string packetSession(unsigned source_port, unsigned tunnel_port, bool forward)
 {
     return R"({"distSession": {"distSessionId": ")" + ID + R"(", "distSessionState": "ACTIVE",
         "mbUpfTunAddr": {"ipv4Addr": "127.0.0.7", "portNumber": )" + std::to_string(tunnel_port) + R"(}, "mbr": "10 Mbps",
-        "upTrafficFlowInfo": {"transportSessionId": 1001, "srcIpAddr": {"ipv4Addr": "127.0.0.7"},
-                              "destIpAddr": {"ipv4Addr": "232.0.0.1"}, "portNumber": )" + std::to_string(FLOW_PORT) + R"(},
-        "pktDistributionData": {"pktDistributionOperatingMode": "PACKET_PROXY", "pktIngestMethod": "UNICAST",
+        )" + (forward ? "" : R"("upTrafficFlowInfo": {"transportSessionId": 1001, "srcIpAddr": {"ipv4Addr": "127.0.0.7"},
+                              "destIpAddr": {"ipv4Addr": "232.0.0.1"}, "portNumber": )" + std::to_string(FLOW_PORT) + R"(},)") + R"(
+        "pktDistributionData": {"pktDistributionOperatingMode": ")" + (forward ? "PACKET_FORWARD_ONLY" : "PACKET_PROXY") + R"(", "pktIngestMethod": "UNICAST",
                                 "mbStfIngestAddr": {"afEgressTunAddr": {"ipv4Addr": "127.0.0.1", "portNumber": )" + std::to_string(source_port) + R"(}}}}})";
 }
 
 static bool listenAddress(const std::string &body, struct sockaddr_in &to)
 {
     std::smatch listen;
-    const bool found = std::regex_search(body, listen, std::regex("\"mbStfListenAddr\"\\s*:\\s*\\{[^}]*\"ipv4Addr\"\\s*:\\s*\"([0-9.]+)\"[^}]*\"portNumber\"\\s*:\\s*([0-9]+)")) ||
-                       std::regex_search(body, listen, std::regex("\"mbStfListenAddr\"\\s*:\\s*\\{[^}]*\"portNumber\"\\s*:\\s*([0-9]+)[^}]*\"ipv4Addr\"\\s*:\\s*\"([0-9.]+)\""));
+    const bool found = std::regex_search(body, listen, std::regex("\"mbStf(?:ListenAddr|IngressTunAddr)\"\\s*:\\s*\\{[^}]*\"ipv4Addr\"\\s*:\\s*\"([0-9.]+)\"[^}]*\"portNumber\"\\s*:\\s*([0-9]+)")) ||
+                       std::regex_search(body, listen, std::regex("\"mbStf(?:ListenAddr|IngressTunAddr)\"\\s*:\\s*\\{[^}]*\"portNumber\"\\s*:\\s*([0-9]+)[^}]*\"ipv4Addr\"\\s*:\\s*\"([0-9.]+)\""));
     if (!found) return false;
     const bool address_first = std::string(listen[1]).find('.') != std::string::npos;
     const std::string address = address_first ? std::string(listen[1]) : std::string(listen[2]);
@@ -121,7 +121,54 @@ struct Run {
     long mikeyStatus = 0;
     std::vector<Bytes> sent;           // the datagrams that were sent to the ingest
     std::vector<Bytes> out;            // the UDP payloads that came out at the flow's port
+    std::vector<Bytes> packetsIn;      // for the session that takes IP packets: the IP packets that were sent to the ingest
+    std::vector<Bytes> packetsOut;     // and the IP packets that came out at the flow's port
 };
+
+/* An IPv4 packet of one UDP datagram, from the address and port of the flow's source to those of its destination, with the checksums of the IPv4 header and of UDP. Made here, with its own sum
+   of 16 bit words, so that the packets that the MBSTF gives are checked with nothing of the MBSTF in it. */
+static uint16_t onesComplementSum(const Bytes &data, uint32_t sum = 0)
+{
+    for (size_t i = 0; i < data.size(); i += 2) sum += (static_cast<uint32_t>(data[i]) << 8) | (i + 1 < data.size() ? data[i + 1] : 0);
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    return static_cast<uint16_t>(~sum);
+}
+
+static uint32_t pseudoSum(const Bytes &packet, size_t udp_length)
+{
+    uint32_t sum = 17 + static_cast<uint32_t>(udp_length);
+    for (size_t i = 12; i < 20; i += 2) sum += (static_cast<uint32_t>(packet[i]) << 8) | packet[i + 1];
+    return sum;
+}
+
+static Bytes ipPacketOf(const Bytes &payload)
+{
+    const size_t udp_length = 8 + payload.size(), total = 20 + udp_length;
+    Bytes p = {0x45, 0x00, static_cast<uint8_t>(total >> 8), static_cast<uint8_t>(total), 0x00, 0x01, 0x40, 0x00, 64, 17, 0, 0, 127, 0, 0, 7, 232, 0, 0, 1};
+    const uint16_t header = onesComplementSum(Bytes(p.begin(), p.end()));
+    p[10] = static_cast<uint8_t>(header >> 8);
+    p[11] = static_cast<uint8_t>(header);
+    const Bytes udp_header = {0x0f, 0xa0, static_cast<uint8_t>(FLOW_PORT >> 8), static_cast<uint8_t>(FLOW_PORT), static_cast<uint8_t>(udp_length >> 8), static_cast<uint8_t>(udp_length), 0, 0};
+    p.insert(p.end(), udp_header.begin(), udp_header.end());
+    p.insert(p.end(), payload.begin(), payload.end());
+    uint16_t sum = onesComplementSum(Bytes(p.begin() + 20, p.end()), pseudoSum(p, udp_length));
+    if (sum == 0) sum = 0xffff;
+    p[26] = static_cast<uint8_t>(sum >> 8);
+    p[27] = static_cast<uint8_t>(sum);
+    return p;
+}
+
+/* Whether an IPv4 packet of the test is well formed: its length, the checksum of its header (the sum of the header with its checksum is zero), the length of its UDP datagram and the checksum
+   of that. */
+static bool wellFormed(const Bytes &p)
+{
+    if (p.size() < 28 || p[0] != 0x45) return false;
+    if (((static_cast<size_t>(p[2]) << 8) | p[3]) != p.size()) return false;
+    if (onesComplementSum(Bytes(p.begin(), p.begin() + 20)) != 0) return false;
+    const size_t udp_length = (static_cast<size_t>(p[24]) << 8) | p[25];
+    if (udp_length != p.size() - 20) return false;
+    return onesComplementSum(Bytes(p.begin() + 20, p.end()), pseudoSum(p, udp_length)) == 0;
+}
 
 static std::vector<Bytes> datagramsToSend()
 {
@@ -134,7 +181,7 @@ static std::vector<Bytes> datagramsToSend()
     return sent;
 }
 
-static Run run(const std::string &daemon_path, const std::string &settings, const std::string &name, bool ask_for_mikey)
+static Run run(const std::string &daemon_path, const std::string &settings, const std::string &name, bool ask_for_mikey, bool forward = false)
 {
     Run result;
     unsigned source_port = 0, tunnel_port = 0;
@@ -144,7 +191,7 @@ static Run run(const std::string &daemon_path, const std::string &settings, cons
     Daemon running(daemon_path, configuration(api_port, settings), name);
     const std::string url = base(api_port);
     waitForDaemon(url);
-    const Reply created = request("POST", url, packetSession(source_port, tunnel_port));
+    const Reply created = request("POST", url, packetSession(source_port, tunnel_port, forward));
     struct sockaddr_in to{};
     result.created = created.status == 201 && listenAddress(created.body, to);
     if (result.created) {
@@ -161,12 +208,17 @@ static Run run(const std::string &daemon_path, const std::string &settings, cons
         std::this_thread::sleep_for(700ms);
         result.sent = datagramsToSend();
         for (const Bytes &datagram : result.sent) {
-            const ssize_t n = sendto(source, datagram.data(), datagram.size(), 0, reinterpret_cast<struct sockaddr *>(&to), sizeof(to));
+            const Bytes packet = forward ? ipPacketOf(datagram) : datagram;
+            if (forward) result.packetsIn.push_back(packet);
+            const ssize_t n = sendto(source, packet.data(), packet.size(), 0, reinterpret_cast<struct sockaddr *>(&to), sizeof(to));
             (void)n;
             std::this_thread::sleep_for(5ms);
         }
         for (const Bytes &packet : drain(tunnel, 1500ms)) {
-            if (const auto payload = udpPayload(packet)) result.out.push_back(*payload);
+            if (const auto payload = udpPayload(packet)) {
+                result.out.push_back(*payload);
+                if (forward) result.packetsOut.push_back(packet);
+            }
         }
     }
     close(source);
@@ -222,6 +274,35 @@ int main(int argc, char **argv)
         const Run r = run(daemon_path, std::string(KEYS) + STATIC_MTK + SALT, "static", false);
         check(r.created, "a Packet Distribution Session in the state ACTIVE is created");
         checkProtected(r, key, salt, 1, "with an MTK and a salt");
+    }
+
+    /* a session that takes IP packets (PACKET_FORWARD_ONLY): the UDP payload of each packet is protected, and the packet has the lengths and the checksums of its new payload */
+    {
+        const Run r = run(daemon_path, std::string(KEYS) + STATIC_MTK + SALT, "forward", false, true);
+        check(r.created, "a Packet Distribution Session of the operating mode PACKET_FORWARD_ONLY is created");
+        checkProtected(r, key, salt, 1, "forward only, with an MTK and a salt");
+        check(r.packetsOut.size() == r.packetsIn.size() && !r.packetsIn.empty(), "forward only: every IP packet that was sent comes out (" + std::to_string(r.packetsOut.size()) + " of " + std::to_string(r.packetsIn.size()) + ")");
+        bool well_formed = !r.packetsOut.empty(), addressed = true, longer = true, as_before = true;
+        for (size_t i = 0; i < std::min(r.packetsOut.size(), r.packetsIn.size()); i++) {
+            const Bytes &in = r.packetsIn[i], &out = r.packetsOut[i];
+            well_formed = well_formed && wellFormed(in) && wellFormed(out);
+            addressed = addressed && in[1] == out[1] && std::equal(in.begin() + 4, in.begin() + 10, out.begin() + 4) && std::equal(in.begin() + 12, in.begin() + 24, out.begin() + 12);   // TOS; identification, fragment field, TTL, protocol; addresses and ports
+            const bool rtp_or_rtcp = r.sent[i].size() >= 12 && ((r.sent[i][0] >> 6) == 2 || (r.sent[i][1] >= 200 && r.sent[i][1] <= 207));
+            longer = longer && (rtp_or_rtcp ? out.size() > in.size() : out.size() == in.size());
+            if (!rtp_or_rtcp) as_before = as_before && in == out;
+        }
+        check(well_formed, "forward only: the packets that came out have the total length, the header checksum, the UDP length and the UDP checksum of their payload");
+        check(addressed, "forward only: and the same addresses, ports, TTL and identification as the packets that went in");
+        check(longer, "forward only: an RTP or RTCP packet grew by the MKI and the tag, and the packet of another protocol did not");
+        check(as_before, "forward only: the packet that is neither RTP nor RTCP came out as it went in");
+    }
+
+    /* an MTK with no salt in a session that takes IP packets: the packets are sent as they were */
+    {
+        const Run r = run(daemon_path, std::string(KEYS) + STATIC_MTK, "forward-nosalt", false, true);
+        bool as_sent = r.packetsOut.size() == r.packetsIn.size() && !r.packetsIn.empty();
+        for (size_t i = 0; as_sent && i < r.packetsOut.size(); i++) as_sent = r.packetsOut[i] == r.packetsIn[i];
+        check(as_sent, "forward only, without a salt the packets are sent as they were");
     }
 
     /* the R of the RCC transform */

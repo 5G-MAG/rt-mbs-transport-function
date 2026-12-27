@@ -366,6 +366,9 @@ test('test_mikey_mtk_message',
 test('test_srtp',
     executable('testSrtp', 'test_07e4c5643a83_srtp.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('openssl', required: true)])
     ,verbose: true, timeout: 60, protocol: 'exitcode')
+test('test_encapsulated_udp',
+    executable('testEncapsulatedUdp', 'test_07e4c5643a83_encapsulated_udp.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+    ,verbose: true, timeout: 60, protocol: 'exitcode')
 test('test_srtp_daemon',
     executable('testSrtpDaemon', 'test_07e4c5643a83_srtp_daemon.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')

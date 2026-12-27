@@ -39,6 +39,7 @@
 #include "common.hh"
 #include "App.hh"
 #include "Context.hh"
+#include "EncapsulatedUdp.hh"
 #include "ObjectProtection.hh"
 #include "Packet.hh"
 #include "PacketProcessing.hh"
@@ -413,14 +414,19 @@ void PacketIngester::onFirstPacket(std::function<void()> callback)
 void PacketIngester::handOn(Packet &packet)
 {
     /* The RTP and RTCP packets of a streaming service are protected with SRTP and SRTCP under the MTK, before any FEC is applied to them (which goes beneath SRTP). A packet that is neither is sent as it is.
+       In a session that takes IP packets the payload of the UDP datagram of the packet is the one that is protected, and the packet is given the lengths and checksums that its new payload needs.
        Basis: 3GPP TS 33.246 V19.0.0, clause 6.6.2.1. */
     if (const auto sender = objectprotection::srtpSender()) {
         if (!m_encapsulatedPackets) {
             const Packet::DataView payload(packet.payload());
             if (auto octets = sender->protect(payload.data(), payload.size())) packet = packet.withPayload(octets->data(), octets->size());
         } else {
-            static std::once_flag warned;
-            std::call_once(warned, [] { ogs_warn("The packets of a session that takes IP packets are sent as they are, SRTP is applied to the UDP datagrams that the MBSTF re-encapsulates"); });
+            const Packet::DataView whole(packet.payload());
+            if (const auto where = encapudp::locate(whole.data(), whole.size())) {
+                if (auto octets = sender->protect(whole.data() + where->payloadOffset, where->payloadLength)) {
+                    if (const auto rewritten = encapudp::withPayload(whole.data(), whole.size(), *where, octets->data(), octets->size())) packet = packet.withPayload(rewritten->data(), rewritten->size());
+                }
+            }
         }
     }
     sendPacket(packet);
