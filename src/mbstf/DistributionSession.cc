@@ -998,23 +998,26 @@ void DistributionSession::removeSubscription(const std::string &subscription_id)
 DistributionSession &DistributionSession::distributionSessionReqData(const std::shared_ptr<CreateReqData> &new_create_req_data)
 {
     ModelParamsException ex("Invalid DistSession change", "CreateReqData", std::string(), ProblemCause::INVALID_MSG_FORMAT);
+    /* The instructions that change an IE which may not be changed are refused as such, with their own cause and status.
+       Basis: 3GPP TS 29.500 V19.7.1, clause 5.2.7.2. */
+    ModelParamsException not_allowed("Invalid DistSession change", "CreateReqData", std::string(), ProblemCause::MODIFICATION_NOT_ALLOWED);
 
     /* Check changes comply with valid operation */
     auto old_create_req_data = distributionSessionReqData();
     auto old_dist_session = old_create_req_data->getDistSession();
     auto new_dist_session = new_create_req_data->getDistSession();
     if (new_dist_session->getDistSessionId() != old_dist_session->getDistSessionId()) {
-        ex.addInvalidParameter("distSession.distSessionId", "Cannot change distSessionId");
+        not_allowed.addInvalidParameter("distSession.distSessionId", "Cannot change distSessionId");
     }
     auto old_obj_distribution_data = old_dist_session->getObjDistributionData();
     auto new_obj_distribution_data = new_dist_session->getObjDistributionData();
     if (!old_obj_distribution_data != !new_obj_distribution_data) {
-        ex.addInvalidParameter("distSession.objDistributionData.objDistributionOperatingMode",
+        not_allowed.addInvalidParameter("distSession.objDistributionData.objDistributionOperatingMode",
                                 "Cannot remove objDistributionOperatingMode");
     } else if (old_obj_distribution_data &&
         *new_obj_distribution_data.value()->getObjDistributionOperatingMode() !=
                 *old_obj_distribution_data.value()->getObjDistributionOperatingMode()) {
-        ex.addInvalidParameter("distSession.objDistributionData.objDistributionOperatingMode",
+        not_allowed.addInvalidParameter("distSession.objDistributionData.objDistributionOperatingMode",
                                 std::format("Cannot change objDistributionOperatingMode ({} != {})", new_obj_distribution_data.value()->getObjDistributionOperatingMode()->getString(), old_obj_distribution_data.value()->getObjDistributionOperatingMode()->getString()));
     }
 
@@ -1030,7 +1033,7 @@ DistributionSession &DistributionSession::distributionSessionReqData(const std::
         return ingest_addr->getAfEgressTunAddr().value()->toJSON(true).serialise();
     };
     if (af_egress_tun_addr(new_dist_session) != af_egress_tun_addr(old_dist_session)) {
-        ex.addInvalidParameter("distSession.pktDistributionData.mbStfIngestAddr.afEgressTunAddr",
+        not_allowed.addInvalidParameter("distSession.pktDistributionData.mbStfIngestAddr.afEgressTunAddr",
                                 "Cannot change afEgressTunAddr: it is given only when the session is created");
     }
 
@@ -1048,7 +1051,7 @@ DistributionSession &DistributionSession::distributionSessionReqData(const std::
         return result;
     };
     if (packet_mode(new_dist_session) != packet_mode(old_dist_session)) {
-        ex.addInvalidParameter("distSession.pktDistributionData",
+        not_allowed.addInvalidParameter("distSession.pktDistributionData",
                                 "Cannot change pktDistributionOperatingMode or pktIngestMethod ('" + packet_mode(new_dist_session) +
                                 "' != '" + packet_mode(old_dist_session) + "')");
     }
@@ -1088,7 +1091,7 @@ DistributionSession &DistributionSession::distributionSessionReqData(const std::
     if (new_obj_distribution_data && new_obj_distribution_data.value()->getObjRepairExpBaseUrl() &&
         (!old_obj_distribution_data ||
          new_obj_distribution_data.value()->getObjRepairExpBaseUrl() != old_obj_distribution_data.value()->getObjRepairExpBaseUrl())) {
-        ex.addInvalidParameter("distSession.objDistributionData.objRepairExpBaseUrl",
+        not_allowed.addInvalidParameter("distSession.objDistributionData.objRepairExpBaseUrl",
                                "Cannot change objRepairExpBaseUrl: it is assigned by the MBSTF");
     }
 
@@ -1099,14 +1102,17 @@ DistributionSession &DistributionSession::distributionSessionReqData(const std::
     auto old_up_traffic_flow_info = old_dist_session->getUpTrafficFlowInfo();
     auto new_up_traffic_flow_info = new_dist_session->getUpTrafficFlowInfo();
     if (!old_up_traffic_flow_info != !new_up_traffic_flow_info) {
-        ex.addInvalidParameter("distSession.upTrafficFlowInfo", "Cannot add or remove upTrafficFlowInfo");
+        not_allowed.addInvalidParameter("distSession.upTrafficFlowInfo", "Cannot add or remove upTrafficFlowInfo");
     } else if (old_up_traffic_flow_info &&
                *new_up_traffic_flow_info.value() != *old_up_traffic_flow_info.value()) {
-        ex.addInvalidParameter("distSession.upTrafficFlowInfo",
+        not_allowed.addInvalidParameter("distSession.upTrafficFlowInfo",
                                 "Cannot change upTrafficFlowInfo (transportSessionId/destIpAddr/portNumber) once set");
     }
 
-    /* If errors then report them */
+    /* If errors then report them: the instruction that changes an IE which may not be changed first, it is what the request is refused for */
+    if (!not_allowed.invalidParams.empty()) {
+        throw not_allowed;
+    }
     if (!ex.invalidParams.empty()) {
         throw ex;
     }

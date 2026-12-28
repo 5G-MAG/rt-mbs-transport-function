@@ -289,7 +289,8 @@ static void an_MBS_AS_that_ingests_by_pull_is_given_an_endpoint_to_fetch_from(co
     const std::string session_url = collectionUrl(api_port) + "/" + SESSION_1;
     const Reply changed = request("PATCH", session_url, R"([{"op": "replace", "path": "/objDistributionData/objRepairExpBaseUrl", "value": "http://elsewhere.example/objects/"}])",
                                   "application/json-patch+json", true);
-    check(changed.answered && changed.status == 400, "an update that changes the exposure base URL is refused with 400");
+    /* the MBSTF assigns it, so a change of it is a change of an IE that may not be changed: 403 MODIFICATION_NOT_ALLOWED (case 1279e15560da) */
+    check(changed.answered && changed.status == 403, "an update that changes the exposure base URL is refused with 403");
     const Reply both = request("PATCH", session_url, R"([{"op": "add", "path": "/objDistributionData/objRepairIngestBaseUrl", "value": "http://127.0.0.1:9/ingest/"}])",
                                "application/json-patch+json", true);
     check(both.answered && both.status == 400, "an update that adds an ingest endpoint beside the exposure base URL is refused with 400");

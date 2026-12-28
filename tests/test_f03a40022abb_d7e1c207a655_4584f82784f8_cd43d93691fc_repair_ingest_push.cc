@@ -442,7 +442,8 @@ static void the_ingested_objects_are_published_to_the_MBS_AS(const std::string &
 
         const Reply conflicting = request("PATCH", session_url, R"([{"op": "add", "path": "/objDistributionData/objRepairExpBaseUrl", "value": "http://127.0.0.1:1/exposed/"}])",
                                           "application/json-patch+json", true);
-        check(conflicting.answered && conflicting.status == 400, "an update that leaves both repair base URLs is refused with 400");
+        /* the exposure base URL is assigned by the MBSTF, so an update that gives one is a change of an IE that may not be changed: 403 MODIFICATION_NOT_ALLOWED (case 1279e15560da) */
+        check(conflicting.answered && conflicting.status == 403, "an update that leaves both repair base URLs is refused with 403");
     }
 }
 

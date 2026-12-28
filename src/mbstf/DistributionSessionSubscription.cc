@@ -316,6 +316,14 @@ DistributionSessionSubscription &DistributionSessionSubscription::update(CJson &
     /* the Read-Only subscription URI is not part of a request, so it is taken from the document */
     {
         CJson patched_uri = patched_json.getObjectItemCaseSensitive("distSessionSubscUri");
+        /* A patch that gives the read-only subscription URI another value, or takes it away, is refused, as it modifies an IE that may not be modified: the clause names
+           the notification URI and the expiration time as what a patch changes. Basis: 3GPP TS 29.581 V19.3.0, clause 5.2.2.6.3. */
+        const std::string held_uri(subscription_uri ? subscription_uri.value() : std::string());
+        const std::string patched_uri_value(patched_uri.isString() ? std::string(patched_uri.stringValue()) : std::string());
+        if (patched_uri_value != held_uri) {
+            throw ModelException("Cannot change distSessionSubscUri: it is read-only", "DistSessionSubscription", "distSessionSubscUri",
+                                 fiveg_mag_reftools::ProblemCause::MODIFICATION_NOT_ALLOWED);
+        }
         if (patched_uri.isString()) patched.setDistSessionSubscUri(std::string(patched_uri.stringValue()));
     }
     const auto expiry_time = parse_expiry_time(patched.getExpiryTime());

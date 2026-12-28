@@ -385,3 +385,8 @@ test('test_inbound_server_errors',
 test('test_delete_during_pull',
     executable('testDeleteDuringPull', 'test_1279e15560da_delete_during_pull.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# An update that changes an IE which may not be changed (the identifier, the operating mode, the user plane flow information, the repair base URL that the MBSTF assigns, the subscription URI of a Status Subscription) is refused 403 MODIFICATION_NOT_ALLOWED, see the test's own file comment.
+test('test_1279e15560da_modification_not_allowed',
+    executable('testModificationNotAllowed', 'test_1279e15560da_modification_not_allowed.cc', install:false, dependencies : [dependency('libcurl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
