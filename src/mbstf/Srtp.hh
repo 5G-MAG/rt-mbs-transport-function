@@ -206,6 +206,14 @@ public:
         return protectRtp(data, length);
     }
 
+    /** Carry on from where \p previous left off: the roll-over counters and the SRTCP indices of the streams it protected, so that a new MTK does not take a stream back to ROC zero. */
+    void takeStateOf(Sender &previous)
+    {
+        std::scoped_lock guard(m_mutex, previous.m_mutex);
+        m_streams = previous.m_streams;
+        m_rtcpIndex = previous.m_rtcpIndex;
+    }
+
 private:
     struct SessionKeys {
         Bytes encryption, authentication, salt;

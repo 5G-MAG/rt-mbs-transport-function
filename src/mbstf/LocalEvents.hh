@@ -33,7 +33,8 @@ public:
         SUBSCRIPTION_EXPIRED,
         NOTIFICATION_RETRY,
         DEACTIVATE_SESSION,
-        INITIAL_DATA_INGESTED
+        INITIAL_DATA_INGESTED,
+        MTK_DELIVERY
     } LocalEventIds;
 
     static const char *getEventName(Open5GSEvent &event) {
@@ -44,6 +45,7 @@ public:
         if (event.id() == NOTIFICATION_RETRY) return "NOTIFICATION_RETRY";
         if (event.id() == DEACTIVATE_SESSION) return "DEACTIVATE_SESSION";
         if (event.id() == INITIAL_DATA_INGESTED) return "INITIAL_DATA_INGESTED";
+        if (event.id() == MTK_DELIVERY) return "MTK_DELIVERY";
         return "Unknown event";
     };
 };

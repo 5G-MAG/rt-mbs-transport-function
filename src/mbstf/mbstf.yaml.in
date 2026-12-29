@@ -420,7 +420,8 @@ mbstf:
     # The MBMS Traffic Key (MTK) that protects the objects of the Distribution Sessions (TS 33.246 clause 6.6.3, applied to MBS by TS 33.501 clause W.4.2): each object
     # is sent as an OMA DRM DCF of minor version 2 encrypted and signed with keys derived from the MTK (RFC 3830 clause 4.1.3), and the FDT Instance in a DCF of its
     # own, each with the key info box (OMABCASTKeyInfoBox, KeyIDType 3GPP MBMS) that names the MTK. The MBSTF takes the MTK from here because the interaction between the MBSSF and the MBSTF is not defined (TS 26.502 clause 4.3.4A); the MIKEY message that
-    # delivers the MTK to the UEs is sent with the in-band carrier of the Distribution Session (POST .../in-band-metadata, application/mikey). To change the key
+    # delivers the MTK to the UEs is sent with the in-band carrier of the Distribution Session (POST .../in-band-metadata, application/mikey), and, for an MTK that the MBSTF made,
+    # by the MBSTF itself in each ACTIVE Distribution Session that has a FLUTE session (TS 33.501 clause W.4.1.2). To change the key without mtkLifetime
     # edit the values and restart the MBSTF. The streaming data of a Packet Distribution Session (RTP, RTCP) is protected with SRTP and SRTCP under the MTK when there is a salt. Not set by
     # default: the objects and the packets are sent as they are.
     #objectProtection:
@@ -428,11 +429,13 @@ mbstf:
     #  mskId: 00010002             # MSK ID, 4 octets: Key Group part and Key Number part, neither zero
     #  mtkId: 7                    # MTK ID, 1 to 65534
     #  mtk: 000102030405060708090a0b0c0d0e0f      # the MTK, 16 octets in hexadecimal; or, instead of it,
-    #  msk: 202122232425262728292a2b2c2d2e2f      # the MSK, 16 octets: the MBSTF then makes the MTK itself, at start (TS 33.501 clause W.4.1.2), and the MBSF reads it from the
+    #  msk: 202122232425262728292a2b2c2d2e2f      # the MSK, 16 octets: the MBSTF then makes the MTK itself, at start (TS 33.501 clause W.4.1.2), and the MBSF can read it from the
     #                                             # MIKEY message that GET .../in-band-metadata gives, which is protected with this MSK
     #  csbId: 16909060             # CSB ID of the MIKEY message that delivers the MTK (made at random when the MTK is made by the MBSTF and none is given)
     #  salt: 808182838485868788898a8b8c8d   # the master salt of SRTP, 14 octets: with it the streaming data of a Packet Distribution Session is protected with SRTP (made with the MTK)
     #  srtpRocRate: 1              # R of the RCC integrity transform of SRTP (RFC 4771), 1 to 65535: the ROC is in the tag of the packets whose sequence number is a multiple of R
+    #  mtkLifetime: 3600           # with msk: the seconds that an MTK that the MBSTF made stays in use; then the MBSTF makes the next one and multicasts it. Not set: the MTK is made once, at start
+    #  mtkRepeat: 10               # with msk: the seconds between two sends of the MIKEY message of that MTK in an ACTIVE Distribution Session with a FLUTE session (0: only when the session is activated and at a new MTK)
     #  mikeyRand: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   # the MIKEY-RAND that was sent with the MSK, 16 octets or more
     #  keyIssuerUrl: https://mbssf.example/keys   # optional: the URL that a UE asks for the keys, the KeyIssuerURL of the key info box of the DCFs
     # The certificates that a Client Credentials Assertion (the 3gpp-Sbi-Client-Credentials header, TS 29.500 clause 6.7.5) is verified against: a PEM file with the

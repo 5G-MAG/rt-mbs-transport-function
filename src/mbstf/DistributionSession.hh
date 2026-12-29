@@ -58,6 +58,8 @@ class Open5GSEvent;
 class Open5GSSBIStream;
 class Open5GSSBIMessage;
 class Open5GSSBIRequest;
+class Open5GSTimer;
+class TimerFunc;
 class Controller;
 class SsmPort;
 
@@ -243,6 +245,17 @@ private:
     void _apiInBandMetadataGet(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                const std::optional<NfServer::InterfaceMetadata> &api,
                                const NfServer::AppMetadata &app_meta);
+    /** Send a metadata unit (a file of the FLUTE session that is not an object of the service) in the FLUTE session of the Distribution Session, as the carrier does for a POST of the MBSF.
+     *  @return false when the session has no FLUTE session to send it in (it is not ACTIVE, or its distribution method or operating mode sends none outside its object list). */
+    bool sendMetadataUnit(const std::string &media_type, const std::string &location, const std::string &content);
+    /** The MBSTF multicasts the MIKEY message of an MTK that it made, in the FLUTE session of an Object Distribution Session, when the session is activated, when there is a new MTK
+     *  and, with mbstf.objectProtection.mtkRepeat, at that interval; a new MTK is made, when the MTK in use has run its mtkLifetime, before the message is sent. Nothing is sent
+     *  while the session is not ACTIVE, and the sending stops when it leaves that state (the distribution of the MTK of an inactive session is deferred until it is re-activated).
+     *  Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
+    void startMtkDelivery();
+    void stopMtkDelivery();
+    void deliverMtk();
+    void armMtkTimer();
     void _apiSubscriptionDelete(const DistributionSessionSubscription &dist_sess_subsc,
                                 Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                 const std::optional<NfServer::InterfaceMetadata> &api,
@@ -258,6 +271,8 @@ private:
     std::string m_hash;
     std::string m_distributionSessionId;
     std::shared_ptr<Controller> m_controller;
+    std::unique_ptr<TimerFunc> m_mtkTimerFunc;       //!< fires when the MIKEY message of the MTK is to be sent again, see startMtkDelivery()
+    std::shared_ptr<Open5GSTimer> m_mtkTimer;
     std::shared_ptr<void> m_sharedIngestReservation; //!< PacketIngester::SharedLink, see sharedIngestReservation()
     std::map<std::string, DistributionSessionSubscription> m_eventSubscriptions;
     std::function<void(const Action&)> m_currentStateFunction;

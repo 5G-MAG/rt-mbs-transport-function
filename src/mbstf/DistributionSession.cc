@@ -64,6 +64,7 @@
 #include "Open5GSSBIServer.hh"
 #include "Open5GSSBIStream.hh"
 #include "Open5GSTimer.hh"
+#include "TimerFunc.hh"
 #include "Open5GSYamlDocument.hh"
 #include "Open5GSNetworkFunction.hh"
 #include "PacketMbmsFec.hh"
@@ -174,6 +175,7 @@ DistributionSession::DistributionSession(CJson &json, bool as_request)
 
 DistributionSession::~DistributionSession()
 {
+    stopMtkDelivery();
     if (!m_eventTimestamps.sessionDeactivated) {
         _registerEvent(DistributionSessionEvents::SESSION_DEACTIVATED);
     }
@@ -646,6 +648,14 @@ bool DistributionSession::processEvent(Open5GSEvent &event)
                 inactive_state = DistSessionState::VAL_INACTIVE;
                 dist_session->setState(inactive_state);
             }
+            return true;
+        }
+    case LocalEvents::MTK_DELIVERY:
+        {
+            /* Pushed by the timer of startMtkDelivery(); the session may have been deleted, or have left the ACTIVE state, since. */
+            std::unique_ptr<std::string> dist_session_id(reinterpret_cast<std::string*>(event.sbiData()));
+            const auto &dist_session = App::self().context()->findDistributionSession(*dist_session_id);
+            if (dist_session) dist_session->deliverMtk();
             return true;
         }
     case LocalEvents::INITIAL_DATA_INGESTED:
@@ -1331,6 +1341,7 @@ void DistributionSession::_activeState(const DistributionSession::Action &action
     case Action::INIT_STATE:
         ogs_debug("DistributionSession(%p) entering ACTIVE state", this);
         m_controller->activateOutput();
+        startMtkDelivery();
         _registerEvent(DistributionSessionEvents::SESSION_ACTIVATED);
         /* if we are not at the desired state, transition to the next */
         if (getState().getValue() != DistSessionState::VAL_ACTIVE) _changeState(&DistributionSession::_deactivatingState);
@@ -1362,6 +1373,7 @@ void DistributionSession::_deactivatingState(const DistributionSession::Action &
     switch (action.getType()) {
     case Action::INIT_STATE:
         ogs_debug("DistributionSession(%p) entering DEACTIVATING state", this);
+        stopMtkDelivery();
         m_controller->deactivateOutput();
         break;
     case Action::EMPTY_QUEUE:
@@ -1780,6 +1792,102 @@ void DistributionSession::_apiSubscriptionCreate(Open5GSSBIStream &stream, Open5
     ogs_assert(true == Open5GSSBIServer::sendResponse(stream, *response));
 }
 
+bool DistributionSession::sendMetadataUnit(const std::string &media_type, const std::string &location, const std::string &content)
+{
+    ObjectController *object_controller = dynamic_cast<ObjectController*>(controller().get());
+    if (!object_controller) return false;
+    auto object = std::make_shared<ObjectStore::Object>(ObjectStore::ObjectData(content.begin(), content.end()),
+                                                       ObjectStore::Metadata("in-band:" + location, media_type, location, location, location, std::chrono::system_clock::now()));
+    /* A metadata unit is not data of the service and is not protected with the MTK, the MIKEY message that delivers the MTK least of all.
+       Basis: 3GPP TS 33.246 V19.0.0, clause 6.3.2.1A. */
+    objectprotection::sendUnprotected(object);
+    return object_controller->sendInBandObject(object);
+}
+
+namespace {
+/* Fires when the MIKEY message of the MTK that the MBSTF made is to be looked at again (the interval of mtkRepeat, or the end of the lifetime of the MTK). Carries only the identifier
+ * of the Distribution Session and pushes an event, so that the sending is done off the timer's call stack and by the session if it is still there. */
+class MtkDeliveryTimerFunc : public TimerFunc {
+public:
+    explicit MtkDeliveryTimerFunc(const std::string &dist_session_id) :TimerFunc(), distSessionId(dist_session_id) {};
+    virtual ~MtkDeliveryTimerFunc() {};
+
+    virtual void trigger()
+    {
+        std::shared_ptr<Open5GSEvent> event(new Open5GSEvent(new ogs_event_t));
+        event->ogsEvent()->id = LocalEvents::MTK_DELIVERY;
+        event->setSbiData(new std::string(distSessionId));
+        try {
+            App::self().ogsApp()->pushEvent(event);
+        } catch (std::exception &ex) {
+            ogs_error("Failed to push MTK_DELIVERY event for Distribution Session %s: %s", distSessionId.c_str(), ex.what());
+        }
+    }
+
+    std::string distSessionId;
+};
+}
+
+void DistributionSession::startMtkDelivery()
+{
+    /* Only a session with a FLUTE session of its own that the MBSTF can put a file in, and only an MTK that the MBSTF made: the operator's is the operator's to deliver. */
+    if (!dynamic_cast<ObjectController*>(controller().get()) || !objectprotection::mtkMade()) return;
+    deliverMtk();
+}
+
+void DistributionSession::stopMtkDelivery()
+{
+    if (m_mtkTimer) {
+        App::self().ogsApp()->removeTimer(m_mtkTimer);
+        m_mtkTimer.reset();
+    }
+    m_mtkTimerFunc.reset();
+}
+
+void DistributionSession::armMtkTimer()
+{
+    if (m_mtkTimer) {
+        App::self().ogsApp()->removeTimer(m_mtkTimer);
+        m_mtkTimer.reset();
+    }
+    m_mtkTimerFunc.reset();
+    const auto delay = objectprotection::nextDelivery();
+    if (!delay) return;
+    m_mtkTimerFunc.reset(new MtkDeliveryTimerFunc(distributionSessionId()));
+    m_mtkTimer = App::self().ogsApp()->addTimer(*m_mtkTimerFunc);
+    if (!m_mtkTimer) {
+        ogs_error("Failed to create the MTK delivery timer of Distribution Session %s", distributionSessionId().c_str());
+        m_mtkTimerFunc.reset();
+        return;
+    }
+    const auto ms = std::min<long long>(delay->count(), std::numeric_limits<int>::max());
+    m_mtkTimer->start(static_cast<int>(ms));
+}
+
+void DistributionSession::deliverMtk()
+{
+    if (getState().getValue() != DistSessionState::VAL_ACTIVE || !dynamic_cast<ObjectController*>(controller().get())) return;
+    switch (objectprotection::renewIfDue()) {
+    case objectprotection::Renewal::RENEWED:
+        ogs_info("The MTK that the MBSTF made has run its lifetime: a new MTK is in use (Distribution Session [%s])", distributionSessionId().c_str());
+        break;
+    case objectprotection::Renewal::EXHAUSTED:
+        ogs_error("The MTK that the MBSTF made has run its lifetime and the MTK IDs of the MSK are used up: the MTK in use stays; give the MBSTF a new MSK to go on renewing");
+        break;
+    case objectprotection::Renewal::NOT_DUE:
+        break;
+    }
+    /* The MIKEY message of the MTK, protected with the MSK, multicast with the key identifier it carries, in the FLUTE session of the download service.
+       Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
+    const std::optional<std::vector<uint8_t>> mikey(objectprotection::mtkMessage(false));
+    if (mikey) {
+        if (!sendMetadataUnit("application/mikey", objectprotection::MTK_MESSAGE_LOCATION, std::string(mikey->begin(), mikey->end()))) {
+            ogs_debug("Distribution Session [%s] has no FLUTE session to multicast the MTK message in", distributionSessionId().c_str());
+        }
+    }
+    armMtkTimer();
+}
+
 void DistributionSession::_apiInBandMetadataGet(Open5GSSBIStream &stream, Open5GSSBIMessage &message, Open5GSSBIRequest &request,
                                 const std::optional<NfServer::InterfaceMetadata> &api,
                                 const NfServer::AppMetadata &app_meta)
@@ -1789,6 +1897,7 @@ void DistributionSession::_apiInBandMetadataGet(Open5GSSBIStream &stream, Open5G
        to get them, and TS 26.502 does not define the interface. The message is that of a download service for an object session and that of a streaming service for a packet session.
        Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
     const bool streaming = dynamic_cast<PacketController*>(controller().get()) != nullptr;
+    objectprotection::renewIfDue();
     const std::optional<std::vector<uint8_t>> mikey(objectprotection::mtkMessage(streaming));
     if (!mikey) {
         static const char *err = "The MBSTF has no MTK message to give: it did not make the MTK (mbstf.objectProtection needs an msk and no mtk for that)";
@@ -1827,17 +1936,7 @@ void DistributionSession::_apiInBandMetadataCreate(Open5GSSBIStream &stream, Ope
     }
     if (request_too_large(request, stream, 3, message, app_meta, api)) return;
 
-    ObjectController *object_controller = dynamic_cast<ObjectController*>(controller().get());
-    std::shared_ptr<ObjectStore::Object> object;
-    if (object_controller) {
-        const std::string content(request.content(), request.contentLength());
-        object = std::make_shared<ObjectStore::Object>(ObjectStore::ObjectData(content.begin(), content.end()),
-                                                       ObjectStore::Metadata("in-band:" + location, media_type, location, location, location, std::chrono::system_clock::now()));
-    }
-    /* A metadata unit is not data of the service and is not protected with the MTK, the MIKEY message that delivers the MTK least of all.
-       Basis: 3GPP TS 33.246 V19.0.0, clause 6.3.2.1A. */
-    if (object) objectprotection::sendUnprotected(object);
-    if (!object_controller || !object_controller->sendInBandObject(object)) {
+    if (!sendMetadataUnit(media_type, location, std::string(request.content(), request.contentLength()))) {
         std::string err = std::format("Distribution Session [{}] has no FLUTE session to send a metadata unit in: it is not ACTIVE, or its distribution method or operating mode sends none outside its object list", distributionSessionId());
         ogs_error("%s", err.c_str());
         ogs_assert(true == NfServer::sendError(stream, OGS_SBI_HTTP_STATUS_CONFLICT, 3, message, app_meta, api, "Conflict", err));

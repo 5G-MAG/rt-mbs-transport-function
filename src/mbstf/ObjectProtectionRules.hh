@@ -19,6 +19,7 @@
  */
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -48,6 +49,10 @@ MBSTF_NAMESPACE_START
  *   csbId        the CSB ID of the common header of the MIKEY message that delivers the MTK, 0 to 4294967295 (a 0x prefix makes it hexadecimal)
  *   mikeyRand    the MIKEY-RAND that was sent with the MSK, at least 16 octets in hexadecimal
  *   keyIssuerUrl optional: the URL that a UE asks for the keys of this MTK, the KeyIssuerURL of the OMABCASTKeyInfoBox ('obki') of the DCFs (OMA-TS-DRM_XBS-V1_0-20090212-A clause 13.1.1)
+ *   mtkLifetime  optional, with msk: the seconds that an MTK that the MBSTF made stays in use; then the MBSTF makes a new one (the next MTK ID, a new key and, when salt is not given, a new
+ *                salt) and multicasts it, the MBS session security policy being no more than this: no interface gives the policy to the MBSTF. Without it the MTK is made once, at start.
+ *   mtkRepeat    optional, with msk: the seconds between two sends of the MIKEY message of the MTK that the MBSTF made, in each ACTIVE Distribution Session that has a FLUTE session, 10 by default,
+ *                0 for no send other than at the activation of the session and at a new MTK. The clauses give no interval (TS 33.246 clause 6.3.3.2.2 has the message sent again periodically, in streaming).
  */
 namespace objectprotection {
 
@@ -98,6 +103,8 @@ struct Settings {
     std::vector<uint8_t> salt;                   ///< the master salt of SRTP (14 octets), none when SRTP is not applied
     bool saltGiven = false;
     uint16_t rocRate = 1;                        ///< R of RFC 4771
+    std::optional<std::chrono::seconds> mtkLifetime;   ///< how long the MTK that the MBSTF made stays in use, none: for ever
+    std::chrono::seconds mtkRepeat{10};          ///< the interval at which the MIKEY message of that MTK is sent again, zero: not again
 };
 
 /** The MTK that the keys of mbstf.objectProtection name, with what goes with it, or nothing with the reason in \p problem.
@@ -196,6 +203,24 @@ inline std::optional<Settings> parse(const std::map<std::string, std::string> &v
         if (!rate) return std::nullopt;
         settings.rocRate = static_cast<uint16_t>(*rate);
     }
+    if (values.count("mtkLifetime")) {
+        if (has_mtk) {
+            problem = "mbstf.objectProtection.mtkLifetime renews the MTK that the MBSTF made, so it goes with msk and not with mtk";
+            return std::nullopt;
+        }
+        const auto lifetime = numberOf("mtkLifetime", 1, 31536000);
+        if (!lifetime) return std::nullopt;
+        settings.mtkLifetime = std::chrono::seconds(static_cast<int64_t>(*lifetime));
+    }
+    if (values.count("mtkRepeat")) {
+        if (has_mtk) {
+            problem = "mbstf.objectProtection.mtkRepeat is for the MTK that the MBSTF made, so it goes with msk and not with mtk";
+            return std::nullopt;
+        }
+        const auto repeat = numberOf("mtkRepeat", 0, 86400);
+        if (!repeat) return std::nullopt;
+        settings.mtkRepeat = std::chrono::seconds(static_cast<int64_t>(*repeat));
+    }
     const auto rand = hexOf("mikeyRand", 16, 4096);
     if (!rand) return std::nullopt;
     mtk.rand = *rand;
@@ -207,7 +232,7 @@ inline std::optional<Settings> parse(const std::map<std::string, std::string> &v
         mtk.key_issuer_url = issuer->second;
     }
     for (const auto &entry : values) {
-        static const char *const known[] = {"keyDomainId", "mskId", "mtkId", "mtk", "msk", "salt", "srtpRocRate", "csbId", "mikeyRand", "keyIssuerUrl"};
+        static const char *const known[] = {"keyDomainId", "mskId", "mtkId", "mtk", "msk", "salt", "srtpRocRate", "csbId", "mikeyRand", "keyIssuerUrl", "mtkLifetime", "mtkRepeat"};
         bool is_known = false;
         for (const char *name : known) is_known = is_known || entry.first == name;
         if (!is_known) {

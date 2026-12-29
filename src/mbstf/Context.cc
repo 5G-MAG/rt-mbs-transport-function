@@ -465,6 +465,11 @@ void Context::parseObjectProtection(Open5GSYamlIter &iter)
     ogs_info("The objects of the Distribution Sessions are protected with the %s of KeyID %s%s", settings->mtkGiven ? "MTK" : "MTK that the MBSTF made",
              LibFlute::MbmsDownloadProtection::key_id(settings->mtk).c_str(),
              objectprotection::srtpSender() ? ", and the streaming data of the Packet Distribution Sessions with SRTP" : ", the streaming data is not protected for want of a salt");
+    if (!settings->mtkGiven) {
+        if (settings->mtkLifetime) ogs_info("The MTK is renewed every %lld seconds", static_cast<long long>(settings->mtkLifetime->count()));
+        ogs_info("The MIKEY message of the MTK is multicast in each ACTIVE Distribution Session with a FLUTE session when it is activated%s",
+                 settings->mtkRepeat.count() > 0 ? (", and every " + std::to_string(settings->mtkRepeat.count()) + " seconds").c_str() : "");
+    }
 }
 
 void Context::parsePacketFec(Open5GSYamlIter &iter)

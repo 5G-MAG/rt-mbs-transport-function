@@ -20,7 +20,7 @@
  *
  * The interface by which the MBSTF gives the MTK to the MBSF is not defined, so the smallest option is taken: the carrier that the MBSF already calls to have a MIKEY message sent can be read, and
  * what it gives is the message that the MBSTF made, in which the MBSF (which has the MSK) finds the MTK and the key identifier. A message is the one with the counter 1: the MBSTF makes one
- * MTK, at start, and does not renew it.
+ * MTK, at start, and without mbstf.objectProtection.mtkLifetime does not renew it.
  */
 
 #include <openssl/evp.h>
