@@ -8,6 +8,13 @@
  * https://drive.google.com/file/d/1cinCiA778IErENZ3JN52VFW-1ffHpx7Z/view
  */
 
+/* Rows b0be003bfec9 (the fecScheme of the FEC configuration is an RMT URI the MBSTF takes or refuses) and 361228044ce6 (the MBSTF may compute AL-FEC information):
+ *
+ * TS 26.502 V19.6.0 clause 4.5.6: "The AL-FEC scheme shall be identified using a term from the Reliable Multicast Transport (RMT) controlled vocabulary of FEC Encoding IDs [17] expressed as a fully-qualified URI, e.g. urn:ietf:rmt:fec:encoding:0."
+ *
+ * TS 26.502 V19.6.0 clause 5.5.1: "7. The MBSTF may process the ingested content according to the provisioned distribution method, as defined in clause 4.3.3. This may optionally include the computation of Application Layer FEC (AL-FEC) information."
+ */
+
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -55,7 +62,7 @@ static void testAbsentConfig()
 static void testCompactNoCode()
 {
     auto [oti, redundancy] = fecOtiFromFecConfig(makeConfig("urn:ietf:rmt:fec:encoding:0", 20));
-    check(!oti.has_value(), "testCompactNoCode yields no FEC OTI");
+    check(!oti.has_value(), "testCompactNoCode_b0be003bfec9 yields no FEC OTI");
     (void)redundancy;
 }
 
@@ -65,8 +72,8 @@ static void testRaptor()
 {
     auto [oti, redundancy] = fecOtiFromFecConfig(makeConfig("urn:ietf:rmt:fec:encoding:1", 25));
     check(oti.has_value() && oti->encoding_id == LibFlute::FecScheme::Raptor,
-          "testRaptor yields a Raptor FEC OTI");
-    check(redundancy == 25u, "testRaptor carries the requested overhead as the redundancy level");
+          "testRaptor_361228044ce6_b0be003bfec9 yields a Raptor FEC OTI");
+    check(redundancy == 25u, "testRaptor_b0be003bfec9_361228044ce6 carries the requested overhead as the redundancy level");
 }
 
 /* TS 26.346 V18.2.0 clause L.4.7 admits only Compact No-Code and Raptor into the MBMS Download
@@ -78,7 +85,7 @@ static void testRaptorQRefused()
     bool threw = false;
     try { fecOtiFromFecConfig(makeConfig("urn:ietf:rmt:fec:encoding:6", 20)); }
     catch (const std::runtime_error &) { threw = true; }
-    check(threw, "testRaptorQRefused");
+    check(threw, "testRaptorQRefused_b0be003bfec9");
 }
 
 static void testUnknownSchemeRefused()
@@ -86,7 +93,7 @@ static void testUnknownSchemeRefused()
     bool threw = false;
     try { fecOtiFromFecConfig(makeConfig("urn:example:not-a-fec-scheme", 20)); }
     catch (const std::runtime_error &) { threw = true; }
-    check(threw, "testUnknownSchemeRefused");
+    check(threw, "testUnknownSchemeRefused_b0be003bfec9");
 }
 
 /* A negative overhead cannot be turned into an unsigned redundancy level without wrapping to an

@@ -428,3 +428,8 @@ test('test_object_manifest_schema_file_name',
 test('test_object_list_fdt_instance',
     executable('testObjectListFdtInstance', 'test_30b7943e695d_object_list_fdt_instance.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# Packet Distribution Method: the Proxy mode sends each ingested UDP payload as one new IP/UDP packet and the Forward-only mode sends the ingested IP packets on unmodified, see the test's own file comment.
+test('test_packet_modes',
+    executable('testPacketModes', 'test_fd780f7b3732_packet_modes.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
