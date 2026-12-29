@@ -111,9 +111,14 @@ std::pair<ManifestHandler::time_type, ManifestHandler::ingest_list> ObjectManife
     if (m_pullDistribution) {
         auto &manifest_update_interval = m_objectManifest.getUpdateInterval();
         if (manifest_update_interval && !m_refreshManifest) {
-            /* update manifest at last received time + update interval */
+            /* update manifest at last received time + update interval.
+               The poll goes to the origin whatever lifetime the stored copy has left: the copy of an origin that sent no max-age is
+               assumed fresh for ObjectStore::Metadata::cacheExpiry() seconds, and with that, a poll that reused the copy took no new
+               receivedTime, so the same time came up again at once, and the manifest was never acquired again. The poll is still
+               conditional on the entity tag and the date of the copy, so an unchanged manifest costs a 304.
+               Basis: 3GPP TS 26.502 V19.6.0, clause 5.3A, and 3GPP TS 26.517 V19.3.0, clause 6.1.2, table 6.1.2-1 (updateInterval). */
             ingest_time = m_manifestFile->second.receivedTime() + std::chrono::seconds(manifest_update_interval.value());
-            ingest_items.push_back(PullObjectIngester::IngestItem(m_manifestFile->second));
+            ingest_items.push_back(PullObjectIngester::IngestItem(m_manifestFile->second, std::nullopt, true));
             ogs_debug("%s", std::format("Added manifest refresh at {}", ingest_time).c_str());
         }
     }
