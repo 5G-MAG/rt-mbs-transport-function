@@ -229,7 +229,13 @@ bool ObjectCarouselController::checkObjectActiveInManifest(const std::shared_ptr
 void ObjectCarouselController::finishRequestInManifestHandler(const std::shared_ptr<ObjectStore::Object> &object)
 {
     auto object_manifest_hndlr = std::dynamic_pointer_cast<ObjectManifestHandler>(manifestHandler());
-    if (object_manifest_hndlr) object_manifest_hndlr->finishRequest(object->second.getOriginalUrl());
+    if (!object_manifest_hndlr) return;
+    object_manifest_hndlr->finishRequest(object->second.getOriginalUrl());
+    /* The worker of the scheduled pulls leaves when it has nothing to fetch, and an object that has just arrived is not due to be
+       fetched until its next update check. The check was set by finishRequest(), so the worker is started again to wait for it. Without
+       this an object of a carousel was fetched once and never checked for an update at its origin.
+       code-derived, no spec claim. */
+    startWorker();
 }
 
 namespace {
