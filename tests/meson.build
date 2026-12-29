@@ -394,3 +394,11 @@ test('test_1279e15560da_modification_not_allowed',
 # The Status Subscription resources and the StatusNotify notification of the Nmbstf-distsession API of the real open5gs-mbstfd, validated against the pinned OpenAPI file of TS 29.581, see the test's own file comment.
 test('test_status_subscription_api',
     python3_for_tests, args : [files('test_01d10bdcc98b_status_subscription_api.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The supported features that the MBSTF registers for its Nmbstf-distsession service, in the NF profile that it sends to an NRF, see the test's own file comment.
+test('test_supported_features_in_the_nf_profile',
+    python3_for_tests, args : [files('test_4fd15d4e3a70_supported_features_in_the_nf_profile.py'), mbstfd_exe], verbose: true, timeout: 120, protocol: 'exitcode')
+
+# The Server response header of the API and the User-Agent request header of the pull ingest of the MBSTF, see the test's own file comment.
+test('test_server_and_user_agent_identification',
+    python3_for_tests, args : [files('test_27d9a494eadf_server_and_user_agent_identification.py'), mbstfd_exe], verbose: true, timeout: 200, protocol: 'exitcode')

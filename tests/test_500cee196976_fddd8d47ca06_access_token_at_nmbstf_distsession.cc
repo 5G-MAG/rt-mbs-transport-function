@@ -23,7 +23,7 @@
  *
  * So a daemon without the oauth2 section, or with require_token off, accepts what it accepted before, and one with require_token on rejects a request that has no token.
  *
- * Case fddd8d47ca06 (card 451), the scope of the API:
+ * Case fddd8d47ca06 and case 41638686e020 (card 451, the scope table of annex A), the scope of the API:
  *
  * - TS 29.581 V19.3.0 clause 6.1.9: “The Nmbstf-distsession API defines a single scope "nmbstf-distsession " for the entire service, and it does not define any additional scopes at resource or operation level.”
  *
@@ -437,7 +437,7 @@ int main(int argc, char **argv)
                 const bool ok = !r.failed && r.status == 403 && it != r.headers.end() && contains(it->second, "error=\"insufficient_scope\"") &&
                                 contains(it->second, "scope=\"nmbstf-distsession\"") && contains(it->second, realm);
                 if (!ok) std::printf("      %s\n", describe(r).c_str());
-                check(ok, "the scope of the Nmbsf_MBSUserService API: 403, insufficient_scope, scope names nmbstf-distsession");
+                check(ok, "41638686e020 fddd8d47ca06: the scope of the Nmbsf_MBSUserService API: 403, insufficient_scope, scope names nmbstf-distsession");
             }
 
             /* The audience is the NF type of the MBSTF, or its NF instance id; another NF type is not. */

@@ -42,21 +42,21 @@ def free_port():
         return s.getsockname()[1]
 
 
-def configuration(api_port, settings=""):
+def configuration(api_port, settings="", nrf_port=None):
     return ("logger:\n  level: info\nglobal:\nmbstf:\n  sbi:\n    server:\n      - address: 127.0.0.1\n        port: %d\n"
             "    client:\n      nrf:\n        - uri: http://127.0.0.1:%d\n"
-            "  distSessionAPI:\n    - addr: %s\n      port: %d\n%s" % (free_port(), free_port(), HOST, api_port, settings))
+            "  distSessionAPI:\n    - addr: %s\n      port: %d\n%s" % (free_port(), nrf_port or free_port(), HOST, api_port, settings))
 
 
 class Daemon:
     """The daemon on a configuration of its own, stopped at the end"""
 
-    def __init__(self, daemon, settings="", prefix="mbstf-api-"):
+    def __init__(self, daemon, settings="", prefix="mbstf-api-", nrf_port=None):
         self.api_port = free_port()
         self.directory = tempfile.mkdtemp(prefix=prefix, dir=os.environ.get("TMPDIR"))
         config = os.path.join(self.directory, "mbstf.yaml")
         with open(config, "w") as f:
-            f.write(configuration(self.api_port, settings))
+            f.write(configuration(self.api_port, settings, nrf_port))
         self.log_path = os.path.join(self.directory, "mbstf.log")
         self.log = open(self.log_path, "w")
         self.proc = subprocess.Popen([daemon, "-c", config], stdout=self.log, stderr=self.log)
