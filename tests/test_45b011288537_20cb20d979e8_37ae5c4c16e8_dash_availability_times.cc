@@ -14,6 +14,12 @@
  *
  * TS 26.517 V19.3.0 clause 6.2.3.5: “The MBSTF shall transmit each object in the object list such that the last packet of the delivered FLUTE transmission object (including any FEC recovery packets, when configured) is available at the MBSTF Client no later than its availability start time. When the Application Service Entry Point document is a DASH MPD, the availability start time is signalled in this document.”
  *
+ * Rows 1475c4f3fdb8 (card 280) and bbe3d143e609 (card 279) are about the MPD being the object list of the segment stream:
+ *
+ * TS 26.517 V19.3.0 clause 6.2.3.5: "The object list may also be defined by a presentation manifest (e.g. DASH MPD), for example in the case of an Application Service, for which the manifest is provided as part of the User Service Description."
+ *
+ * TS 26.502 V19.6.0 clause 6.1: "- Real-time object streaming, for example for regular-latency or low-latency streaming delivery. In the latter case, the objects distributed may be CMAF segments as defined by the 5G Media Streaming DASH Interoperability Point specified in clause 7.3.11 of TS 26.247 [10]."
+ *
  * The clause gives no exception for a DASH MPD in the two values of the object list: the availability start time that the MPD signals is the
  * time from which the object can be taken at the point of ingest, and the configured distribution offset (mbstf.manifestHandler.distributionOffset)
  * is combined with it. A DASH segment is fetched at its availability start time in the MPD, so it cannot be at the MBS Client by that time:
@@ -46,6 +52,7 @@
 #include "common.hh"
 #include "DASHManifestHandler.hh"
 #include "DistributionSession.hh"
+#include "ManifestHandlerFactory.hh"
 #include "ObjectController.hh"
 #include "ObjectListPackager.hh"
 #include "ObjectStore.hh"
@@ -165,6 +172,39 @@ static std::pair<std::optional<time_type>, std::optional<time_type>> times_at_in
 static void give_times(DASHManifestHandler &handler, const std::optional<std::chrono::milliseconds> &offset, const std::optional<std::chrono::milliseconds> &clean_up)
 {
     if (!g_old_behaviour) handler.streamingTimes(offset, clean_up);
+}
+
+/* Rows 1475c4f3fdb8 and bbe3d143e609: the MPD is the object list. The handler that the factory makes for the media type of the MPD asks for the initialisation
+   segment and the media segments that the MPD describes, each at the address that its template and base URL give, and in the order of their numbers. */
+static void the_segments_of_the_mpd_are_the_objects_of_the_object_list()
+{
+    CJson request = streaming_request();
+    DistributionSession session(request, true);
+    IdleController controller(session);
+    std::unique_ptr<ManifestHandler> made(ManifestHandlerFactory::makeManifestHandler(mpd_object(), &controller, true, SUITABLE_FOR_STREAMING));
+    check(made && dynamic_cast<DASHManifestHandler*>(made.get()) != nullptr,
+          "bbe3d143e609: the handler that is made for a manifest of the media type application/dash+xml in the segment streaming operating mode is the DASH handler");
+    if (!made) return;
+
+    const auto items = first_items(*made);
+    unsigned initialisation = 0;
+    std::vector<unsigned> numbers;
+    bool at_the_base_url = true;
+    for (const auto &item : items) {
+        if (item.url() == MPD_URL) continue;
+        at_the_base_url = at_the_base_url && item.url().starts_with(ORIGIN);
+        if (item.url() == ORIGIN + "init.mp4") {
+            initialisation++;
+        } else if (item.url().starts_with(ORIGIN + "seg") && item.url().ends_with(".m4s")) {
+            numbers.push_back(static_cast<unsigned>(std::stoul(item.url().substr(ORIGIN.size() + 3))));
+        }
+    }
+    check(initialisation == 1, "1475c4f3fdb8 bbe3d143e609: the initialisation segment that the MPD names is one object of the list (asked for " + std::to_string(initialisation) + " times)");
+    check(!numbers.empty(), "1475c4f3fdb8 bbe3d143e609: and the media segments that the MPD describes are objects of the list too (got " + std::to_string(numbers.size()) + ")");
+    bool consecutive = !numbers.empty();
+    for (size_t i = 0; i < numbers.size(); i++) consecutive = consecutive && numbers[i] >= 1 && (i == 0 || numbers[i] == numbers[i - 1] + 1);
+    check(consecutive, "1475c4f3fdb8: the media segments are named by the numbers of the template, which start at the startNumber of the MPD, one after the other");
+    check(at_the_base_url && !items.empty(), "bbe3d143e609: and every object of the list is at the address that the base URL of the MPD gives");
 }
 
 static void the_items_of_the_mpd_carry_the_settings()
@@ -327,6 +367,7 @@ int main(int argc, char **argv)
     initialise_logging();
     ogs_log_install_domain(&__ogs_sbi_domain, "sbi", ogs_core()->log.level);
 
+    the_segments_of_the_mpd_are_the_objects_of_the_object_list();
     the_items_of_the_mpd_carry_the_settings();
     the_times_of_a_segment_are_worked_out_from_its_first_byte();
     without_the_settings_the_times_of_the_mpd_are_kept();

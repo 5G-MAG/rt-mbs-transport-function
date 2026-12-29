@@ -423,3 +423,8 @@ test('test_object_manifest_properties',
 # The object manifest model is built from the schema file whose file name the specification gives, see the test's own file comment.
 test('test_object_manifest_schema_file_name',
     python3_for_tests, args : [files('test_e5cfee85d766_object_manifest_schema_file_name.py')], verbose: true, timeout: 60, protocol: 'exitcode')
+
+# What the FDT Instance of the object list says about each object: the profile, the Content-Location with the Object distribution base URL and the File-ETag, see the test's own file comment.
+test('test_object_list_fdt_instance',
+    executable('testObjectListFdtInstance', 'test_30b7943e695d_object_list_fdt_instance.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')

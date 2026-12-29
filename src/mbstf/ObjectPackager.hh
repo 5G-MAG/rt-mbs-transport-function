@@ -181,6 +181,12 @@ public:
     /** The TOIs of the objects the FDT of the Transmitter describes now, empty when there is no Transmitter. */
     std::set<uint32_t> fdtDescribedTois() const;
 
+    /** The FDT Instance that the Transmitter would send now, as XML, empty when there is no Transmitter. */
+    std::string fdtText() const;
+
+    /** Whether the FDT of the Transmitter is made under the MBS profile (the Profiled FDT Schema of TS 26.346 clause L.6), false when there is no Transmitter. */
+    bool fdtIsMbsProfile() const;
+
 protected:
     const std::shared_ptr<ObjectStore> &objectStore() const { return m_objectStore; };
     std::shared_ptr<ObjectStore> &objectStore() { return m_objectStore; };

@@ -155,6 +155,18 @@ std::set<uint32_t> ObjectPackager::fdtDescribedTois() const
     return tois;
 }
 
+std::string ObjectPackager::fdtText() const
+{
+    std::lock_guard<decltype(m_transmitterMutex)::element_type> lock(*m_transmitterMutex);
+    return m_transmitter ? m_transmitter->fdt().to_string() : std::string();
+}
+
+bool ObjectPackager::fdtIsMbsProfile() const
+{
+    std::lock_guard<decltype(m_transmitterMutex)::element_type> lock(*m_transmitterMutex);
+    return m_transmitter && m_transmitter->fdt().profile() == LibFlute::Profile::MBS;
+}
+
 void ObjectPackager::withdrawFromFdt(uint32_t toi)
 {
     if (toi == 0) return;
