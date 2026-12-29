@@ -433,3 +433,7 @@ test('test_object_list_fdt_instance',
 test('test_packet_modes',
     executable('testPacketModes', 'test_fd780f7b3732_packet_modes.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
+
+# The MBS AS function is co-located with the MBSTF, see the test's own file comment.
+test('test_mbs_as_co_located_with_the_mbstf',
+    python3_for_tests, args : [files('test_bc69dddb51fc_mbs_as_co_located_with_the_mbstf.py'), mbstfd_exe], verbose: true, timeout: 120, protocol: 'exitcode')

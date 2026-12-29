@@ -126,6 +126,7 @@ static Answer askAt(const std::string &host, uint16_t port, const std::string &m
     CURL *curl = curl_easy_init();
     const std::string url = "http://" + host + ":" + std::to_string(port) + path;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
     if (method == "HEAD") curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
     if (method == "POST") curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "");
@@ -267,7 +268,9 @@ int main(int argc, char *argv[])
     /* Whole objects. */
     {
         Answer a = ask(port, "GET", "/s1/a/b.bin");
-        check(a.status == 200 && a.body.size() == 100 && static_cast<unsigned char>(a.body[7]) == 7, "a GET gives the whole object");
+        check(a.status == 200 && a.body.size() == 100 && static_cast<unsigned char>(a.body[7]) == 7, "38b1a0bc7ee9 2622cc75037c: an HTTP/1.1 GET of an object that the MBS AS holds is answered with the whole object (a repair response by HTTP)");
+        Answer again = ask(port, "GET", "/s1/a/b.bin");
+        check(again.status == 200 && again.body == a.body && again.headers["etag"] == a.headers["etag"], "6e19e44d869f: the same request made again is answered the same, the server keeps nothing per client and is prepared for additional requests");
         check(a.headers["server"] == server_header && a.headers["etag"] == "\"v1\"" && a.headers["accept-ranges"] == "bytes" && a.headers["content-type"] == "video/mp4", "with the Server header, entity tag, Accept-Ranges and media type");
         Answer b = ask(port, "GET", "/s2/a/b.bin");
         check(b.status == 200 && static_cast<unsigned char>(b.body[0]) == 100 && b.headers["etag"] == "\"w1\"", "the same path of another session is another object");
@@ -290,15 +293,15 @@ int main(int argc, char *argv[])
     /* Ranges. */
     {
         Answer one = ask(port, "GET", "/s1/a/b.bin", {"Range: bytes=10-19"});
-        check(one.status == 206 && one.body.size() == 10 && static_cast<unsigned char>(one.body[0]) == 10 && one.headers["content-range"] == "bytes 10-19/100", "one range is 206 with its octets and Content-Range");
+        check(one.status == 206 && one.body.size() == 10 && static_cast<unsigned char>(one.body[0]) == 10 && one.headers["content-range"] == "bytes 10-19/100", "b964d003ed1c: one range is 206 with its octets and Content-Range");
         Answer many = ask(port, "GET", "/s1/a/b.bin", {"Range: bytes=0-1,98-99"});
         const std::string ctype = many.headers["content-type"];
         const auto eq = ctype.find("boundary=");
         const std::string boundary = eq == std::string::npos ? std::string() : ctype.substr(eq + 9);
-        check(many.status == 206 && ctype.starts_with("multipart/byteranges; boundary=mbsas-") && !boundary.empty() && !many.headers.count("content-range"), "several ranges are 206 multipart/byteranges with no Content-Range in the header section");
+        check(many.status == 206 && ctype.starts_with("multipart/byteranges; boundary=mbsas-") && !boundary.empty() && !many.headers.count("content-range"), "b964d003ed1c: several ranges are 206 multipart/byteranges with no Content-Range in the header section");
         check(many.body.find("--" + boundary + "\r\n") == 0 && many.body.find("Content-Range: bytes 0-1/100") != std::string::npos && many.body.find("Content-Range: bytes 98-99/100") != std::string::npos &&
               many.body.rfind("--" + boundary + "--\r\n") == many.body.size() - (boundary.size() + 6), "its body has a part for each range and the closing boundary");
-        check(ask(port, "GET", "/s1/a/b.bin", {"Range: bytes=500-600"}).status == 416, "a range beyond the object is 416");
+        check(ask(port, "GET", "/s1/a/b.bin", {"Range: bytes=500-600"}).status == 416, "b964d003ed1c: a range beyond the object is 416");
         check(ask(port, "GET", "/s1/a/b.bin", {"Range: bytes=500-600"}).headers["content-range"] == "bytes */100", "with the length in Content-Range");
     }
 
