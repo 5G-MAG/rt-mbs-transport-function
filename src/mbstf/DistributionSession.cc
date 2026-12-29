@@ -1631,6 +1631,16 @@ void DistributionSession::_apiSessionPatch(Open5GSSBIStream &stream, Open5GSSBIM
         return;
     }
 
+    /* The body of the PATCH is the array(PatchItem) of the table of the request body, with the cardinality 1..N: an empty array holds no change to make, and
+       one PatchItem that is not in an array is not the data structure that the table gives, so neither is served.
+       Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.3.3.3.1, table 6.1.3.3.3.1-2, and 3GPP TS 29.500 V19.7.1, clause 5.2.7.2. */
+    if (!patch_json.isArray() || patch_json.arraySize() == 0) {
+        send_model_error(ModelException("The body of a PATCH is an array of one or more PatchItem", "DistributionSession", "patch",
+                                        ProblemCause::INVALID_MSG_FORMAT),
+                         stream, 2, message, app_meta, api, "Invalid JSON Patch", "MBSTF Distribution Session patch is not an array of PatchItem");
+        return;
+    }
+
     /* Apply patch.
 
        The JSON Pointers in the patch address this resource's own representation, which
