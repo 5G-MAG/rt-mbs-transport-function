@@ -4,13 +4,15 @@
  * License: 5G-MAG Public License v1
  ******************************************************************************/
 
-/* Rows 6646b9782c6c (card 283), eef2d1cd0dc5 (card 283), adfeffe2c14e (card 284) and fd780f7b3732 (card 284).
+/* Rows 6646b9782c6c (card 283), eef2d1cd0dc5 (card 283), adfeffe2c14e (card 284), fd780f7b3732 (card 284) and b1cfc4932273 (card 534).
  *
  * TS 26.517 V19.3.0 clause 7.2.1: "- Proxy mode: The MBSTF handles UDP packet payloads and forwards UDP packet payloads from ingest into the MBS Distribution Session."
  * TS 26.517 V19.3.0 clause 7.2.1: "- Forward-only mode: The MBSTF receives complete IP packets and forwards the ingested packets as MBS PDUs."
  * TS 26.502 V19.6.0 clause 6.2: "- In Proxy mode, the UDP packet payload of the UDP streams is opaque to the MBS Session, as described in clause B.3.2."
  * TS 26.502 V19.6.0 clause B.3.2: "- When no FEC configuration is provided, the MBSTF pushes unmodified the decapsulated packets it has ingested into the Packet scheduling subfunction (see clause 4.3.3.3)."
  * TS 26.346 V19.3.0 clause 8B.2.1: "If transport framing is used, the BM-SC shall encapsulate exactly one ADU in an IP/UDP multicast packet where the ADU carried as a UDP payload is appended or prepended by the transport framing trailer/header as shown in figure 8B-3."
+ *
+ * TS 26.502 V19.6.0 clause 4.3.3.3: "The Packetisation subfunction places the ingested packets (and, optionally, the FEC data) into Nmb9 transmission packets. Depending on the transmission mode, ingested packets may be reformatted suitable for MBS transmission."
  *
  * The packetisation of each mode is fed what the ingest hands it, through its entry point processPacket(), and a sink that stands for the packet scheduler
  * collects what it sends on.
@@ -119,7 +121,7 @@ static void checkProxyPacket(const std::vector<uint8_t> &sent, const std::vector
     const size_t header = ipv6 ? 40 : 20;
     const bool is_ip = sent.size() >= header + 8 && (sent[0] >> 4) == (ipv6 ? 6 : 4);
     check(is_ip && sent.size() == header + 8 + adu_octets.size(),
-          "eef2d1cd0dc5 fd780f7b3732: " + what + " is sent as one new IP packet that holds an IP header, a UDP header and the ADU and nothing else (" + std::to_string(sent.size()) + " octets)");
+          "eef2d1cd0dc5 fd780f7b3732 b1cfc4932273: " + what + " is reformatted for MBS transmission in the Proxy mode, sent as one new IP packet that holds an IP header, a UDP header and the ADU and nothing else (" + std::to_string(sent.size()) + " octets)");
     if (!is_ip || sent.size() < header + 8) return;
     const size_t udp_length = (sent[header + 4] << 8) | sent[header + 5];
     const uint8_t protocol = ipv6 ? sent[6] : sent[9];
@@ -236,7 +238,7 @@ static void testForwardOnlySendsTheIngestedPacketsOnUnmodified()
         check(forward.processPacket(ingested), "6646b9782c6c: the forward-only mode takes the complete IP packet of " + std::to_string(original.size()) + " octets");
         expected++;
         const auto sent = sink.packets();
-        check(sent.size() == expected, "6646b9782c6c: the ingested packet is forwarded as one MBS PDU (made " + std::to_string(sent.size()) + " in all)");
+        check(sent.size() == expected, "6646b9782c6c b1cfc4932273: the ingested packet is forwarded as one MBS PDU (made " + std::to_string(sent.size()) + " in all)");
         if (sent.size() == expected) {
             check(bytesOf(sent.back()) == original, "6646b9782c6c: and it is forwarded as it was received, with its own IP and UDP headers, addresses and ports, and its payload, octet for octet");
         }
