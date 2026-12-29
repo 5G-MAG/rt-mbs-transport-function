@@ -471,3 +471,7 @@ test('test_multicast_ingest_without_afssm',
 # A pull-based object manifest is acquired again at its updateInterval, see the test's own file comment.
 test('test_manifest_polled_at_update_interval',
     python3_for_tests, args : [files('test_17e08b15a0d5_manifest_polled_at_update_interval.py'), mbstfd_exe], verbose: true, timeout: 200, protocol: 'exitcode')
+
+# The ingest provisioning (the manifest of a push session, the object ingest base URL, the packet ingest method) and the failure handling of a session in the ACTIVE state, see the test's own file comment.
+test('test_ingest_provisioning_and_failure_handling',
+    python3_for_tests, args : [files('test_0da1890f9f69_ingest_provisioning_and_failure_handling.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
