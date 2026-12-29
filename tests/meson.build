@@ -447,3 +447,7 @@ test('test_packet_modes',
 # The MBS AS function is co-located with the MBSTF, see the test's own file comment.
 test('test_mbs_as_co_located_with_the_mbstf',
     python3_for_tests, args : [files('test_bc69dddb51fc_mbs_as_co_located_with_the_mbstf.py'), mbstfd_exe], verbose: true, timeout: 120, protocol: 'exitcode')
+
+# The resources and operations of the Nmbstf-distsession API of the real open5gs-mbstfd (the collection and the individual resource, the methods, the content types, the status codes, the notification service), validated against the pinned OpenAPI file of TS 29.581, see the test's own file comment.
+test('test_distsession_resources_and_operations',
+    python3_for_tests, args : [files('test_c8b79e72f662_distsession_resources_and_operations.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
