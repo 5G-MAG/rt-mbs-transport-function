@@ -2295,6 +2295,17 @@ static void _validate(const std::shared_ptr<DistSession> &dist_session)
     } else {
         const auto &pkt_distr_mode = pkt_distr_data.value()->getPktDistributionOperatingMode();
         const auto &pkt_ingest_method = pkt_distr_data.value()->getPktIngestMethod();
+        // The MBSTF joins the Source Specific Multicast group that the afSsm names, so a session with multicast ingest has to give it,
+        // and a request that does not is a bad request.
+        // Basis: 3GPP TS 29.581 V19.3.0, clause 6.1.6.2.14, table 6.1.6.2.14-1, and 3GPP TS 29.500 V19.7.1, clause 5.2.7.2.
+        if (*pkt_distr_mode == PktDistributionOperatingMode::VAL_PACKET_PROXY && pkt_ingest_method &&
+                pkt_ingest_method.value()->getValue() == PktIngestMethod::VAL_MULTICAST) {
+            const auto &mb_stf_ingest_addr = pkt_distr_data.value()->getMbStfIngestAddr();
+            if (!mb_stf_ingest_addr || !mb_stf_ingest_addr->getAfSsm()) {
+                throw ModelException("pktDistributionData.mbStfIngestAddr.afSsm must be present if pktDistributionData.pktIngestMethod is MULTICAST",
+                                     "DistributionSession", "distSession.pktDistributionData.mbStfIngestAddr.afSsm", ProblemCause::MANDATORY_IE_MISSING);
+            }
+        }
         // TS 29.581 V18.6.0 Table 6.1.6.2.6-1: pktIngestMethod “shall be present if operating mode of the packet distribution
         // method is set to "PACKET_PROXY"”.
         if (*pkt_distr_mode == PktDistributionOperatingMode::VAL_PACKET_PROXY && !pkt_ingest_method) {
