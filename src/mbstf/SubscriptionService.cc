@@ -317,7 +317,16 @@ void SubscriptionService::stopAsyncLoop()
         m_asyncCancel = true;
         m_asyncCondVar.notify_all();
     }
-    if (m_asyncThread.get_id() != std::this_thread::get_id() && m_asyncThread.joinable()) m_asyncThread.join();
+    if (m_asyncThread.joinable()) {
+        if (m_asyncThread.get_id() != std::this_thread::get_id()) {
+            m_asyncThread.join();
+        } else {
+            /* The thread of the asynchronous events was the last holder of this service and releases it as it ends (asyncEventsLoop() holds a reference to
+               keep the service while it sends events), so the destructor is running on that thread, which cannot join itself. It is detached: nothing of the
+               service is used after the release, and a std::thread that is still joinable when it is destroyed ends the daemon with std::terminate. */
+            m_asyncThread.detach();
+        }
+    }
 }
 
 void SubscriptionService::asyncEventsLoopRunner(SubscriptionService *svc)
