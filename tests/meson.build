@@ -414,3 +414,12 @@ test('test_object_acquisition_and_operating_modes',
 # A carousel checks its objects for updates at their origin once the time-to-live that the origin gave has elapsed, see the test's own file comment.
 test('test_carousel_update_check',
     python3_for_tests, args : [files('test_2c843954c565_carousel_update_check.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The properties of an object manifest as the MBSTF keeps and schedules them (objects, locator, repetitionInterval, updateInterval, the replacement manifest, the media type), see the test's own file comment.
+test('test_object_manifest_properties',
+    executable('testObjectManifestProperties', 'test_62221986b639_object_manifest_properties.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, dependency('libcurl', required: true)])
+   ,verbose: true, timeout: 60, protocol: 'exitcode')
+
+# The object manifest model is built from the schema file whose file name the specification gives, see the test's own file comment.
+test('test_object_manifest_schema_file_name',
+    python3_for_tests, args : [files('test_e5cfee85d766_object_manifest_schema_file_name.py')], verbose: true, timeout: 60, protocol: 'exitcode')
