@@ -479,3 +479,7 @@ test('test_ingest_provisioning_and_failure_handling',
 # The MBS AS serves the objects of a session that is still running, see the test's own file comment.
 test('test_mbs_as_serves_the_objects_of_a_running_session',
     python3_for_tests, args : [files('test_d31321703d73_mbs_as_serves_the_objects_of_a_running_session.py'), mbstfd_exe], verbose: true, timeout: 200, protocol: 'exitcode')
+
+# The content of different media types, the quality levels and the cached content of the service requirements of TS 22.261, see the test's own file comment.
+test('test_diverse_content_quality_levels_and_cached_content',
+    python3_for_tests, args : [files('test_11e068ea95bb_diverse_content_quality_levels_and_cached_content.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
