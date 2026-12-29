@@ -459,3 +459,7 @@ test('test_distsession_data_model',
 # The callback URI, the expiry and the event types of the status subscription of a Distribution Session, see the test's own file comment.
 test('test_status_subscription_callback_expiry_and_event_types',
     python3_for_tests, args : [files('test_963b61069e86_status_subscription_callback_expiry_and_event_types.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# An Update of a Distribution Session with no PatchItem in an array is refused, see the test's own file comment.
+test('test_patch_with_no_patch_item',
+    python3_for_tests, args : [files('test_31ca676d1d8f_patch_with_no_patch_item.py'), mbstfd_exe], verbose: true, timeout: 120, protocol: 'exitcode')
