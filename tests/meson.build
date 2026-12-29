@@ -463,3 +463,7 @@ test('test_status_subscription_callback_expiry_and_event_types',
 # An Update of a Distribution Session with no PatchItem in an array is refused, see the test's own file comment.
 test('test_patch_with_no_patch_item',
     python3_for_tests, args : [files('test_31ca676d1d8f_patch_with_no_patch_item.py'), mbstfd_exe], verbose: true, timeout: 120, protocol: 'exitcode')
+
+# A session in the Packet Proxy mode with multicast ingest and no afSsm is a bad request, see the test's own file comment.
+test('test_multicast_ingest_without_afssm',
+    python3_for_tests, args : [files('test_71822aa93018_multicast_ingest_without_afssm.py'), mbstfd_exe], verbose: true, timeout: 120, protocol: 'exitcode')
