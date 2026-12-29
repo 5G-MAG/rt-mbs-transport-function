@@ -390,3 +390,7 @@ test('test_delete_during_pull',
 test('test_1279e15560da_modification_not_allowed',
     executable('testModificationNotAllowed', 'test_1279e15560da_modification_not_allowed.cc', install:false, dependencies : [dependency('libcurl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The Status Subscription resources and the StatusNotify notification of the Nmbstf-distsession API of the real open5gs-mbstfd, validated against the pinned OpenAPI file of TS 29.581, see the test's own file comment.
+test('test_status_subscription_api',
+    python3_for_tests, args : [files('test_01d10bdcc98b_status_subscription_api.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
