@@ -402,3 +402,7 @@ test('test_supported_features_in_the_nf_profile',
 # The Server response header of the API and the User-Agent request header of the pull ingest of the MBSTF, see the test's own file comment.
 test('test_server_and_user_agent_identification',
     python3_for_tests, args : [files('test_27d9a494eadf_server_and_user_agent_identification.py'), mbstfd_exe], verbose: true, timeout: 200, protocol: 'exitcode')
+
+# The deletion of an ACTIVE session whose objects were sent must not end the daemon (the thread of the asynchronous events of the controller), see the test's own file comment.
+test('test_subscription_service_last_holder_delete_active_session',
+    python3_for_tests, args : [files('test_subscription_service_last_holder_delete_active_session.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
