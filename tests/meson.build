@@ -451,3 +451,7 @@ test('test_mbs_as_co_located_with_the_mbstf',
 # The resources and operations of the Nmbstf-distsession API of the real open5gs-mbstfd (the collection and the individual resource, the methods, the content types, the status codes, the notification service), validated against the pinned OpenAPI file of TS 29.581, see the test's own file comment.
 test('test_distsession_resources_and_operations',
     python3_for_tests, args : [files('test_c8b79e72f662_distsession_resources_and_operations.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# The data model of a Distribution Session (the attributes, their presence, the Packet Distribution and Object Distribution Data, the ingest addresses), validated against the pinned OpenAPI file of TS 29.581, see the test's own file comment.
+test('test_distsession_data_model',
+    python3_for_tests, args : [files('test_e5e263a900c2_distsession_data_model.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
