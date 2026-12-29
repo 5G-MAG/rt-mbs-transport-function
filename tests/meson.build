@@ -467,3 +467,7 @@ test('test_patch_with_no_patch_item',
 # A session in the Packet Proxy mode with multicast ingest and no afSsm is a bad request, see the test's own file comment.
 test('test_multicast_ingest_without_afssm',
     python3_for_tests, args : [files('test_71822aa93018_multicast_ingest_without_afssm.py'), mbstfd_exe], verbose: true, timeout: 120, protocol: 'exitcode')
+
+# A pull-based object manifest is acquired again at its updateInterval, see the test's own file comment.
+test('test_manifest_polled_at_update_interval',
+    python3_for_tests, args : [files('test_17e08b15a0d5_manifest_polled_at_update_interval.py'), mbstfd_exe], verbose: true, timeout: 200, protocol: 'exitcode')
