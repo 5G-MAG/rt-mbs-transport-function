@@ -410,3 +410,7 @@ test('test_subscription_service_last_holder_delete_active_session',
 # The operating modes of the Object Distribution Method and the Object acquisition identifiers that each takes, with sessions that pull from an origin of the test, see the test's own file comment.
 test('test_object_acquisition_and_operating_modes',
     python3_for_tests, args : [files('test_14cb575e3c90_object_acquisition_and_operating_modes.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# A carousel checks its objects for updates at their origin once the time-to-live that the origin gave has elapsed, see the test's own file comment.
+test('test_carousel_update_check',
+    python3_for_tests, args : [files('test_2c843954c565_carousel_update_check.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
