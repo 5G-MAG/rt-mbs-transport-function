@@ -83,6 +83,18 @@ public:
         std::unique_lock<std::mutex> lock(m_mutex);
         return m_arrived.wait_for(lock, time, [&]() { return m_payloads.size() >= count; });
     }
+    /* Waits until a payload equal to the text has been given, or the time is up. A datagram that the kernel kept for the socket while the ingester was stopped
+       is handed on first when it is started again, so a count of payloads does not say that the datagram that was sent last is the one that arrived. */
+    bool waitForPayload(const std::string &text, std::chrono::milliseconds time)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_arrived.wait_for(lock, time, [&]() {
+            for (const auto &payload : m_payloads) {
+                if (std::string(payload.begin(), payload.end()) == text) return true;
+            }
+            return false;
+        });
+    }
     size_t count()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -144,6 +156,22 @@ private:
     uint16_t m_port;
 };
 
+/* A UDP port that nothing on the host holds at the moment, found by binding to port 0 of every address and closing the socket (another test of the suite, or another
+   checkout of it, can be running on the same host, so a port that is written into the test is not free for certain). */
+static uint16_t freeUdpPort()
+{
+    const int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const auto any = ipv4("0.0.0.0", 0);
+    uint16_t port = 0;
+    if (fd >= 0 && bind(fd, any.get(), sizeof(struct sockaddr_in)) == 0) {
+        struct sockaddr_in bound{};
+        socklen_t len = sizeof(bound);
+        if (getsockname(fd, reinterpret_cast<struct sockaddr *>(&bound), &len) == 0) port = ntohs(bound.sin_port);
+    }
+    if (fd >= 0) close(fd);
+    return port;
+}
+
 static uint16_t portOf(const struct sockaddr &address)
 {
     return ntohs(reinterpret_cast<const struct sockaddr_in &>(address).sin_port);
@@ -166,7 +194,7 @@ static void a_unicast_ingester_hands_on_what_its_source_sends()
 
     stranger.sendTo(local, "from another source");
     source.sendTo(local, "second datagram");
-    check(sink.waitFor(2, 5s), "the next datagram of the source arrives too");
+    check(sink.waitForPayload("second datagram", 5s), "the next datagram of the source arrives too");
     std::this_thread::sleep_for(300ms);
     check(sink.count() == 2 && sink.payload(1) == "second datagram", "and the datagram of a source that was not named does not (two payloads, in order)");
 }
@@ -188,8 +216,8 @@ static void a_stopped_unicast_ingester_hands_on_nothing_until_it_is_started_agai
 
     ingester.start();
     source.sendTo(local, "after the start");
-    check(sink.waitFor(1, 5s), "it hands on again when it is started");
-    check(sink.count() >= 1 && sink.payload(sink.count() - 1) == "after the start", "the datagram being the one sent after the start");
+    check(sink.waitForPayload("after the start", 5s), "it hands on again when it is started");
+    check(sink.count() >= 1 && sink.payload(sink.count() - 1) == "after the start", "the datagram that arrived last being the one sent after the start");
 }
 
 static bool loopbackCarriesMulticast()
@@ -214,7 +242,7 @@ static void a_source_specific_multicast_ingester_hands_on_what_its_source_sends(
     const std::string group = "232.9.9.9";
     Sender source;
     source.setMulticastInterfaceToLoopback();
-    const uint16_t port = 45123;
+    const uint16_t port = freeUdpPort();
     std::unique_ptr<PacketIngester> ingester;
     try {
         ingester.reset(new PacketIngester(SsmPort(port, group, std::string("127.0.0.1"))));
