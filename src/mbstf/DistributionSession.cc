@@ -179,6 +179,13 @@ DistributionSession::~DistributionSession()
     if (!m_eventTimestamps.sessionDeactivated) {
         _registerEvent(DistributionSessionEvents::SESSION_DEACTIVATED);
     }
+    if (m_controller) {
+        /* The threads that reach into this session (the ingest workers, the object store and the packager) are stopped and joined while the session is still whole.
+           The controller can outlive the reset below: when the thread of its asynchronous events holds the last reference, the controller is released later, on another
+           thread, and an object that the object store is handing to it by then works on a session that is gone. */
+        m_controller->abortIngest();
+        m_controller->abortOutput();
+    }
     m_controller.reset(); // Detach controller
 }
 
