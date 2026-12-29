@@ -118,6 +118,9 @@ libmbstf_dist_sources = files('''
     HLSManifestHandler.hh
     HLSPlaylist.cc
     HLSPlaylist.hh
+    HTMLManifestHandler.cc
+    HTMLManifestHandler.hh
+    HtmlReferences.hh
     LocalEvents.hh
     ManifestHandler.hh
     ManifestHandlerFactory.cc

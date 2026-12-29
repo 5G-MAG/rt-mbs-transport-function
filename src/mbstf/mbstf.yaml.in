@@ -240,6 +240,17 @@ sbi:
 #   As HLS gives no availability times, the objects are dated with the distributionOffset and cleanUpTime options above, the cleanUpTime
 #   applying to the media segments only.
 #
+# <HTML Manifest Handler streaming options>
+#   htmlManifestHandler:
+#     resourceRepetitionRate: 5000ms
+#
+# o An HTML page (media type text/html or application/xhtml+xml) may be the Application Service Entry Point of a Distribution Session in the
+#   OBJECT_STREAMING operating mode. The resources that the page is rendered from (images, style sheets, scripts, media, frames, fonts and
+#   the resources that those refer to in their turn, in style sheets and frames) are sent in the session and sent again, with the page, at
+#   the resourceRepetitionRate, which overrides the global MBSTF streaming manifestRepetitionRate option and takes the same format. The
+#   references of the page to other pages (links) are not resources of it and are not sent. The objects are dated with the
+#   distributionOffset option above.
+#
 # <Path MTU>
 #   pathMtu: 1500
 #
