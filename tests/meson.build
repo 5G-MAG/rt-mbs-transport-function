@@ -483,3 +483,7 @@ test('test_mbs_as_serves_the_objects_of_a_running_session',
 # The content of different media types, the quality levels and the cached content of the service requirements of TS 22.261, see the test's own file comment.
 test('test_diverse_content_quality_levels_and_cached_content',
     python3_for_tests, args : [files('test_11e068ea95bb_diverse_content_quality_levels_and_cached_content.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+
+# A session that is deleted as soon as its object was acquired leaves the daemon running, see the test's own file comment.
+test('test_delete_after_the_object_was_acquired_keeps_the_daemon_running',
+    python3_for_tests, args : [files('test_a5e43f529972_delete_after_the_object_was_acquired_keeps_the_daemon_running.py'), mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
