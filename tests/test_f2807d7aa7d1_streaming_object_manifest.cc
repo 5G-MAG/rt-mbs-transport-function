@@ -9,6 +9,11 @@
  *
  * TS 26.517 V19.3.0 clause 6.2.3.5: “The object list may, for example, be provided by an explicit object distribution manifest.”
  *
+ * Case 008169e472f2 (ProjectTrackers #279, note): the segment streaming operating mode serves a flow of objects that are not media, with no Application Service Description
+ * and so no presentation manifest: the object manifest is the object list, handled by the object manifest handler and not by the DASH or the HLS one.
+ *
+ * TS 26.517 V19.3.0 clause 6.2.3.5: “NOTE: This operating mode may also be used for non-media object flows, e.g. in the absence of an Application Service Description.”
+ *
  * TS 26.517 V19.3.0 clause 5.1.1: “When multiple Application Service Entry Point documents are referenced by the same Distribution Session Description (not permitted in this release), an MBS Client shall select only one on the basis of a distinct MIME content type indicated in the Application Service Description object.”
  *
  * What is covered: the object manifest handler is a manifest handler that a segment stream can use (ManifestHandlerFactory), in that mode it
@@ -381,6 +386,39 @@ static void a_segment_stream_names_one_entry_point()
     check(!made && parameter == "distSession.objDistributionData.objAcquisitionIdsPull", "and the refusal names objAcquisitionIdsPull");
 }
 
+/* Case 008169e472f2: a flow of objects that are not media (a binary, a JSON document) in the segment streaming operating mode, whose only entry point is an object
+ * manifest, with no presentation manifest of the kind that an Application Service Description gives. */
+static void a_flow_of_objects_that_are_not_media_is_streamed_without_a_presentation_manifest()
+{
+    std::string parameter;
+    check(controller_is_made({"flow.json"}, parameter), "008169e472f2: a session of the segment streaming operating mode whose entry point is an object manifest is accepted");
+
+    const std::string part1 = "http://origin.example/data/part-1.bin";
+    const std::string part2 = "http://origin.example/data/state.json";
+    auto manifest = manifestOf({part1, part2});
+    StoreOnlyController store_owner;
+    std::unique_ptr<ManifestHandler> made(ManifestHandlerFactory::makeManifestHandler(manifest, &store_owner, true, SUITABLE_FOR_STREAMING));
+    check(made && made->manifestHandlerType() == ObjectManifestHandler::manifestHandlerTypeName() && made->manifestHandlerType() != DASHManifestHandler::manifestHandlerTypeName(),
+          "008169e472f2: the handler of a segment stream whose list is an object manifest is the object manifest handler, not a presentation manifest handler");
+
+    CJson request = streaming_request({"flow.json"});
+    DistributionSession session(request, true);
+    TestStreamingController controller(session);
+    std::shared_ptr<ObjectManifestHandler> handler(new ObjectManifestHandler(manifest, &store_owner, true));
+    controller.use(handler);
+    if (!g_old_behaviour) controller.configure(*handler);
+    auto items = handler->nextIngestItems();
+    check(items.second.size() == 2, "008169e472f2: both objects of the flow are due to be ingested");
+    bool dated = !items.second.empty();
+    for (const auto &item : items.second) dated = dated && item.distributionOffset() && *item.distributionOffset() == 1000ms && item.cleanUpTime() && *item.cleanUpTime() == 30000ms;
+    check(dated, "008169e472f2: each is distributed as an object of a segment stream, with the distribution offset and the clean-up time of the session");
+
+    const auto now = std::chrono::system_clock::now();
+    auto binary = std::make_shared<ObjectStore::Object>(ObjectStore::ObjectData(10, 'x'), ObjectStore::Metadata("part-1", "application/octet-stream", part1, part1, part1, now));
+    auto document = std::make_shared<ObjectStore::Object>(ObjectStore::ObjectData(10, '{'), ObjectStore::Metadata("state", "application/json", part2, part2, part2, now));
+    check(controller.active(binary) && controller.active(document), "008169e472f2: an object of a media type that is no media (a binary, a JSON document) that the object manifest lists is active");
+}
+
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++) {
@@ -402,6 +440,7 @@ int main(int argc, char **argv)
     an_object_from_the_origin_is_dated_in_the_object_store();
     the_streaming_controller_serves_an_object_manifest();
     a_segment_stream_names_one_entry_point();
+    a_flow_of_objects_that_are_not_media_is_streamed_without_a_presentation_manifest();
 
     if (origin) MHD_stop_daemon(origin);
     std::printf("%d passed, %d failed\n", g_pass, g_fail);

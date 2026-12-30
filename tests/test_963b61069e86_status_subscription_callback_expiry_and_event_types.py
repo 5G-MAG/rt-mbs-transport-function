@@ -15,6 +15,7 @@ Usage: test_963b61069e86_status_subscription_callback_expiry_and_event_types.py 
 # TS 29.581 V19.3.0 clause 5.2.2.6.2: “2a. On success, the MBSTF shall return a "201 Created" response. The "Location" header shall be present and shall contain the URI of the created resource. The content of the POST response (StatusSubscribeRspData) shall include:”
 # TS 29.581 V19.3.0 clause 5.2.2.6.2: “2b. On failure, one of the HTTP status code listed in the data structures supported by the POST Response Body (see Table 6.1.3.4.3.1-3) shall be returned. The message body shall contain a ProblemDetails structure with the "cause" attribute set to one of the application error listed in the same Table 6.1.3.4.3.1-3).”
 # TS 29.581 V19.3.0 clause 5.2.2.6.3: “2b. On failure, one of the HTTP status code listed in Table 6.1.3.5.3.2-3 shall be returned. The message body shall contain a ProblemDetails structure with the "cause" attribute set to one of the application errors listed in Table 6.1.3.5.3.2-3.”
+# TS 29.581 V19.3.0 Table 6.1.6.2.10-1: "NOTE: When an MBS distribution session status subscription is created separately (i.e. after) an MBS distribution session creation, the Location header returned in the MBS distribution session status subscription creation response contains the URI of the created subscription."
 # TS 29.581 V19.3.0 clause 6.1.5.2.1: "The Event Notification is used by the NF service producer to report one or several observed Events to a NF service consumer that has subscribed to such Notifications."
 # TS 29.581 V19.3.0 clause 6.1.5.2.2: “The Callback URI "{notifUri}" shall be used with the callback URI variables defined in table 6.1.5.2.2-1.”
 # TS 29.581 V19.3.0 clause 6.1.6.3.7: "The enumeration DistSessionEventType defines the status of the MBS distribution session that NF consumer wants to subscribe to. It shall comply with the values defined in table 6.1.6.3.7-1."
@@ -164,15 +165,15 @@ def test_c67f32da17ec_158b52d4da32_165ff38d284e_a_failure_of_a_subscription_oper
         request("DELETE", url)
 
 
-def test_def79aab3b24_the_201_to_the_creation_of_a_subscription_has_the_location_of_the_resource_that_was_created(c):
+def test_def79aab3b24_026a84cc4f29_the_201_to_the_creation_of_a_subscription_has_the_location_of_the_resource_that_was_created(c):
     sid, url = new_session(c)
     receiver = H2cReceiver()
     try:
         sub = request("POST", url + "/subscriptions", subscription_json(receiver.uri(), ["SESSION_ACTIVATED"]))
         location = sub.headers.get("location", "")
         check(sub.status == 201 and location.startswith(url + "/subscriptions/") and "/" not in location[len(url + "/subscriptions/"):],
-              "def79aab3b24: the Location header of the 201 is the URI of the subscription that was created, under the session (got %s)" % location)
-        check(patch(location, [{"op": "add", "path": "/expiryTime", "value": "2099-01-01T00:00:00Z"}]).status == 200, "def79aab3b24: and it is a resource that is there")
+              "def79aab3b24 026a84cc4f29: the Location header of the 201 to a subscription created after the session is the URI of the subscription that was created, under the session (got %s)" % location)
+        check(patch(location, [{"op": "add", "path": "/expiryTime", "value": "2099-01-01T00:00:00Z"}]).status == 200, "def79aab3b24 026a84cc4f29: and it is a resource that is there")
         check(request("DELETE", location).status == 204, "def79aab3b24: and that the DELETE takes away")
     finally:
         receiver.close()
@@ -216,7 +217,7 @@ def main():
                      test_364422f92249_a_report_can_hold_several_observed_events,
                      test_3bb311e16612_a_subscription_is_kept_for_the_expiry_time_that_the_consumer_suggested,
                      test_c67f32da17ec_158b52d4da32_165ff38d284e_a_failure_of_a_subscription_operation_is_a_listed_status_with_a_ProblemDetails_and_a_cause,
-                     test_def79aab3b24_the_201_to_the_creation_of_a_subscription_has_the_location_of_the_resource_that_was_created,
+                     test_def79aab3b24_026a84cc4f29_the_201_to_the_creation_of_a_subscription_has_the_location_of_the_resource_that_was_created,
                      test_0eee247fc5cc_185ea88c4942_the_event_types_are_those_of_the_table_and_the_events_that_are_observed_are_among_them):
             test(c)
     finally:

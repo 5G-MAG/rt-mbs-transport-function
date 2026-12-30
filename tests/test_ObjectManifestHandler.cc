@@ -450,6 +450,44 @@ static void case_8407a1c8d815_764a7210f09c_a_keepUpdatedInterval_below_the_cache
           "the origin is asked again after the keepUpdatedInterval of two seconds, not answered from the cache lifetime assumed for the object");
 }
 
+/* Case a09b6ca5f77e (ProjectTrackers #280, note): the two ways in which pull-based object ingest happens. An object whose entry in the object manifest
+ * has no keepUpdatedInterval is pulled once, when it is first due, and the origin is not asked for it again; one that has a keepUpdatedInterval is
+ * revalidated at that interval, for example once per rotation of an object carousel, and the origin is asked for it again then.
+ *
+ * TS 26.502 V19.6.0 clause 6.1: "NOTE: Pull-based object ingest may occur once at the start of each active period of the associated MBS User Data Ingest Session, or the pulled objects may be revalidated (and possibly re-ingested) periodically, for example once per rotation of an object carousel."
+ */
+static void case_a09b6ca5f77e_pulled_objects_are_ingested_once_or_revalidated_periodically()
+{
+    /* once */
+    const std::string once_path = "/ingested-once";
+    const auto once = pull(g_origin + once_path, std::nullopt);
+    check(once.stored && requestsFor(once_path) == 1, "a09b6ca5f77e: an object that has no keepUpdatedInterval is pulled from the origin once");
+    check(!once.next, "a09b6ca5f77e: and the origin is not asked for it again");
+
+    /* periodically */
+    const std::string rotation_path = "/rotation";
+    const std::string locator = g_origin + rotation_path;
+    const int rotation = 2;
+    StoreOnlyController controller;
+    const auto start = std::chrono::system_clock::now();
+    ObjectManifestHandler handler(manifestOf(rotation, locator), &controller, true);
+    PullObjectIngester ingester(controller.objectStore(), controller, std::list<PullObjectIngester::IngestItem>{
+                                PullObjectIngester::IngestItem("object", locator, locator)});
+    for (int i = 0; i < 100 && !controller.objectStore()->tryGetMetadata("object"); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(controller.objectStore()->tryGetMetadata("object").has_value() && requestsFor(rotation_path) == 1,
+          "a09b6ca5f77e: an object that has a keepUpdatedInterval is pulled when it is first due");
+    handler.finishRequest(locator);
+    auto next = handler.nextIngestItems();
+    const double due = std::chrono::duration<double>(next.first - start).count();
+    check(!next.second.empty() && due > 1.0 && due < 3.5, "a09b6ca5f77e: it is due to be revalidated after its keepUpdatedInterval, as a carousel object is once per rotation");
+    if (next.second.empty()) return;
+    std::this_thread::sleep_until(next.first);
+    ingester.fetch(next.second.front());
+    for (int i = 0; i < 50 && requestsFor(rotation_path) < 2; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(requestsFor(rotation_path) == 2, "a09b6ca5f77e: the origin is asked for the object again when the interval has passed");
+    check(requestsFor(once_path) == 1, "a09b6ca5f77e: while the object without an interval was never asked for again");
+}
+
 int main(int argc, char *argv[])
 {
     ogs_core_initialize(); // the log that Curl writes to, under the domain that App::App() makes
@@ -465,6 +503,7 @@ int main(int argc, char *argv[])
     case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_adds_keepUpdatedInterval_starts_the_checks_of_a_fetched_object();
     case_8407a1c8d815_764a7210f09c_a_replacement_manifest_that_removes_keepUpdatedInterval_ends_the_checks_of_a_fetched_object();
     case_8407a1c8d815_764a7210f09c_a_keepUpdatedInterval_below_the_cache_lifetime_assumed_for_an_object_is_kept();
+    case_a09b6ca5f77e_pulled_objects_are_ingested_once_or_revalidated_periodically();
 
     if (origin) MHD_stop_daemon(origin);
 

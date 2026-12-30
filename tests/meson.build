@@ -439,6 +439,11 @@ test('test_object_list_fdt_instance',
     executable('testObjectListFdtInstance', 'test_30b7943e695d_object_list_fdt_instance.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
    ,verbose: true, timeout: 120, protocol: 'exitcode')
 
+# The transportSessionId of the flow of a Distribution Session is the TSI of its FLUTE session, in the LCT header of the packets that the packager sends, see the test's own file comment.
+test('test_transport_session_id_is_the_alc_tsi',
+    executable('testTransportSessionIdIsTheAlcTsi', 'test_2fe91c986d35_transport_session_id_is_the_alc_tsi.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep, boost_dep, rt_libflute_dep, libuuid_dep])
+   ,verbose: true, timeout: 120, protocol: 'exitcode')
+
 # Packet Distribution Method: the Proxy mode sends each ingested UDP payload as one new IP/UDP packet and the Forward-only mode sends the ingested IP packets on unmodified, see the test's own file comment.
 test('test_packet_modes',
     executable('testPacketModes', 'test_fd780f7b3732_packet_modes.cc', '../src/mbstf/App.cc', install:false, include_directories:[libmbstf_libinc, libinc], dependencies : [libmbstf_dep])
