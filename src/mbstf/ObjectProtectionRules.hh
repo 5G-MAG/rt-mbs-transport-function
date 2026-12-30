@@ -51,7 +51,8 @@ MBSTF_NAMESPACE_START
  *   keyIssuerUrl optional: the URL that a UE asks for the keys of this MTK, the KeyIssuerURL of the OMABCASTKeyInfoBox ('obki') of the DCFs (OMA-TS-DRM_XBS-V1_0-20090212-A clause 13.1.1)
  *   mtkLifetime  optional, with msk: the seconds that an MTK that the MBSTF made stays in use; then the MBSTF makes a new one (the next MTK ID, a new key and, when salt is not given, a new
  *                salt) and multicasts it, the MBS session security policy being no more than this: no interface gives the policy to the MBSTF. Without it the MTK is made once, at start.
- *   mtkRepeat    optional, with msk: the seconds between two sends of the MIKEY message of the MTK that the MBSTF made, in each ACTIVE Distribution Session that has a FLUTE session, 10 by default,
+ *   mtkRepeat    optional, with msk: the seconds between two sends of the MIKEY message of the MTK that the MBSTF made, in each ACTIVE Distribution Session that has a FLUTE session and (to UDP port
+ *                2269 at the IP destination address of the RTP traffic) in each ACTIVE Packet Distribution Session with SRTP, 10 by default,
  *                0 for no send other than at the activation of the session and at a new MTK. The clauses give no interval (TS 33.246 clause 6.3.3.2.2 has the message sent again periodically, in streaming).
  */
 namespace objectprotection {

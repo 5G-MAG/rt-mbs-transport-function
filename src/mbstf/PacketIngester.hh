@@ -84,6 +84,10 @@ public:
      *  not been called yet; an empty function takes it off. A callback that has been called is not called again until it is set again. */
     void onFirstPacket(std::function<void()> callback);
 
+    /** Have the callback called with each IP packet of a session that takes IP packets (the encapsulated packets of PACKET_FORWARD_ONLY) whose UDP payload the ingester has protected with SRTP
+     *  or SRTCP, as it came in, from the thread that received it and before the protected packet is handed on. An empty function takes it off. A move of the ingester takes the callback with it. */
+    void onProtectedPacket(std::function<void(const uint8_t *ip_packet, size_t length)> callback);
+
     bool start();
     bool isStarted() const;
     bool stop();
@@ -117,6 +121,12 @@ private:
         std::function<void()> callback;
     };
     std::shared_ptr<FirstPacketHook> m_firstPacket; //!< see onFirstPacket(); shared so that the receiver thread and a move do not meet
+
+    struct ProtectedPacketHook {
+        std::mutex mtx;
+        std::function<void(const uint8_t *, size_t)> callback;
+    };
+    std::shared_ptr<ProtectedPacketHook> m_protectedPacket; //!< see onProtectedPacket(); shared for the same reason
 };
 
 MBSTF_NAMESPACE_STOP

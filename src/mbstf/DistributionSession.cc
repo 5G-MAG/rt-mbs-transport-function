@@ -1847,13 +1847,17 @@ public:
 
 void DistributionSession::startMtkDelivery()
 {
-    /* Only a session with a FLUTE session of its own that the MBSTF can put a file in, and only an MTK that the MBSTF made: the operator's is the operator's to deliver. */
-    if (!dynamic_cast<ObjectController*>(controller().get()) || !objectprotection::mtkMade()) return;
+    /* Only a session with a FLUTE session of its own that the MBSTF can put a file in, or a Packet Distribution Session whose stream is protected with SRTP, and only an MTK that the
+       MBSTF made: the operator's is the operator's to deliver. */
+    PacketController *packets = dynamic_cast<PacketController*>(controller().get());
+    if ((!dynamic_cast<ObjectController*>(controller().get()) && !packets) || !objectprotection::mtkMade()) return;
+    if (packets) packets->mtkMulticast(true);
     deliverMtk();
 }
 
 void DistributionSession::stopMtkDelivery()
 {
+    if (PacketController *packets = dynamic_cast<PacketController*>(controller().get())) packets->mtkMulticast(false);
     if (m_mtkTimer) {
         App::self().ogsApp()->removeTimer(m_mtkTimer);
         m_mtkTimer.reset();
@@ -1883,7 +1887,8 @@ void DistributionSession::armMtkTimer()
 
 void DistributionSession::deliverMtk()
 {
-    if (getState().getValue() != DistSessionState::VAL_ACTIVE || !dynamic_cast<ObjectController*>(controller().get())) return;
+    PacketController *packets = dynamic_cast<PacketController*>(controller().get());
+    if (getState().getValue() != DistSessionState::VAL_ACTIVE || (!dynamic_cast<ObjectController*>(controller().get()) && !packets)) return;
     switch (objectprotection::renewIfDue()) {
     case objectprotection::Renewal::RENEWED:
         ogs_info("The MTK that the MBSTF made has run its lifetime: a new MTK is in use (Distribution Session [%s])", distributionSessionId().c_str());
@@ -1894,10 +1899,15 @@ void DistributionSession::deliverMtk()
     case objectprotection::Renewal::NOT_DUE:
         break;
     }
-    /* The MIKEY message of the MTK, protected with the MSK, multicast with the key identifier it carries, in the FLUTE session of the download service.
+    /* The MIKEY message of the MTK, protected with the MSK, multicast with the key identifier it carries: in the FLUTE session of the download service, and for a streaming service to UDP
+       port 2269 at the IP destination address of the RTP traffic.
        Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
-    const std::optional<std::vector<uint8_t>> mikey(objectprotection::mtkMessage(false));
-    if (mikey) {
+    const std::optional<std::vector<uint8_t>> mikey(objectprotection::mtkMessage(packets != nullptr));
+    if (mikey && packets) {
+        if (!packets->sendMtkMessage(*mikey)) {
+            ogs_debug("Distribution Session [%s] has no address of RTP traffic to multicast the MTK message to yet", distributionSessionId().c_str());
+        }
+    } else if (mikey) {
         if (!sendMetadataUnit("application/mikey", objectprotection::MTK_MESSAGE_LOCATION, std::string(mikey->begin(), mikey->end()))) {
             ogs_debug("Distribution Session [%s] has no FLUTE session to multicast the MTK message in", distributionSessionId().c_str());
         }

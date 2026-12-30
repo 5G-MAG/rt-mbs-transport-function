@@ -22,6 +22,7 @@
 #include "App.hh"
 #include "Controller.hh"
 #include "DistributionSession.hh"
+#include "ObjectProtection.hh"
 #include "PacketFEC.hh"
 #include "PacketIngester.hh"
 #include "PacketPacketisation.hh"
@@ -68,6 +69,8 @@ PacketController::~PacketController()
 {
     /* Members are destroyed in reverse order of declaration, so the packetiser and scheduler go before the ingester.
        Stop the ingester first: this waits for a delivery in progress on the shared ingest port and leaves none after. */
+    m_mtkMulticast = false;
+    m_ingester.onProtectedPacket(nullptr);
     m_ingester.stop();
 }
 
@@ -141,6 +144,9 @@ void PacketController::establishActiveInputs()
     } else {
         m_ingester.onFirstPacket(nullptr);
     }
+    /* A session that takes IP packets learns where the RTP traffic goes from the packets that SRTP protects, to send the MIKEY message of the MTK there.
+       Basis: 3GPP TS 33.246 V19.0.0, clause 6.3.3.2.2. */
+    if (expectEncapsulatedPackets()) m_ingester.onProtectedPacket([this](const uint8_t *ip_packet, size_t length) { observeProtectedPacket(ip_packet, length); });
     m_ingester.start();
 }
 
@@ -181,6 +187,73 @@ void PacketController::deactivateOutput()
        The packet queue was flushed before the transition (DistributionSession::distributionSessionReqData()), so nothing
        is held back and the session is deactivated. */
     distributionSession().haveEmptyQueue();
+}
+
+void PacketController::mtkMulticast(bool on)
+{
+    m_mtkMulticast = on;
+    if (!on) {
+        std::lock_guard<std::mutex> lock(m_mtkFlowsMutex);
+        m_mtkFlows.clear();
+    }
+}
+
+bool PacketController::sendMtkMessage(const std::vector<uint8_t> &message)
+{
+    /* The MIKEY message is a datagram of its own that goes to the packetisation, after the SRTP and the FEC of the stream: it is not an ADU of the FEC of the flow, because nothing tells the
+       receivers that the MIKEY packets to this address are FEC protected (TS 26.346 clause 8.2.2.4 has that in the security description).
+       Basis: 3GPP TS 33.246 V19.0.0, clause 6.3.3.2.2. */
+    const std::shared_ptr<PacketPacketisation> packetiser = packetPacketiser();
+    if (!packetiser || message.empty()) return false;
+    if (!expectEncapsulatedPackets()) {
+        /* The packetisation makes the IP and UDP headers of the flow of the session; this datagram goes to the port of MIKEY. */
+        Packet packet(message.data(), message.size(), false);
+        packet.destinationPort(MIKEY_PORT);
+        return packetiser->processPacket(packet);
+    }
+    std::vector<MtkFlow> flows;
+    {
+        std::lock_guard<std::mutex> lock(m_mtkFlowsMutex);
+        for (const auto &flow : m_mtkFlows) flows.push_back(flow.second);
+    }
+    bool sent = false;
+    for (const MtkFlow &flow : flows) sent = sendMtkDatagram(flow, message) || sent;
+    return sent;
+}
+
+bool PacketController::sendMtkDatagram(const MtkFlow &flow, const std::vector<uint8_t> &message)
+{
+    const std::shared_ptr<PacketPacketisation> packetiser = packetPacketiser();
+    if (!packetiser) return false;
+    /* The headers of the packet that was protected, with the port of MIKEY as the destination port and the lengths and the checksums that the message needs. */
+    std::vector<uint8_t> headers(flow.headers);
+    headers[flow.where.ipHeaderLength + 2] = static_cast<uint8_t>(MIKEY_PORT >> 8);
+    headers[flow.where.ipHeaderLength + 3] = static_cast<uint8_t>(MIKEY_PORT & 0xff);
+    const auto datagram = encapudp::withPayload(headers.data(), headers.size(), flow.where, message.data(), message.size());
+    if (!datagram) return false;
+    Packet packet(datagram->data(), datagram->size(), true);
+    return packetiser->processPacket(packet);
+}
+
+void PacketController::observeProtectedPacket(const uint8_t *ip_packet, size_t length)
+{
+    if (!m_mtkMulticast || length < 20) return;
+    std::vector<uint8_t> destination;
+    if ((ip_packet[0] >> 4) == 4) destination.assign(ip_packet + 16, ip_packet + 20);
+    else if ((ip_packet[0] >> 4) == 6 && length >= 40) destination.assign(ip_packet + 24, ip_packet + 40);
+    else return;
+    MtkFlow flow;
+    {
+        std::lock_guard<std::mutex> lock(m_mtkFlowsMutex);
+        if (m_mtkFlows.count(destination)) return;
+        const auto where = encapudp::locate(ip_packet, length);
+        if (!where) return;
+        flow.headers.assign(ip_packet, ip_packet + where->payloadOffset);
+        flow.where = *where;
+        m_mtkFlows.emplace(destination, flow);
+    }
+    /* The first packet that SRTP protects for this address: the MIKEY message of the MTK goes to it now, ahead of the packet, and at each repeat after. */
+    if (const auto message = objectprotection::mtkMessage(true)) sendMtkDatagram(flow, *message);
 }
 
 void PacketController::flushPackagerQueue()

@@ -248,9 +248,10 @@ private:
     /** Send a metadata unit (a file of the FLUTE session that is not an object of the service) in the FLUTE session of the Distribution Session, as the carrier does for a POST of the MBSF.
      *  @return false when the session has no FLUTE session to send it in (it is not ACTIVE, or its distribution method or operating mode sends none outside its object list). */
     bool sendMetadataUnit(const std::string &media_type, const std::string &location, const std::string &content);
-    /** The MBSTF multicasts the MIKEY message of an MTK that it made, in the FLUTE session of an Object Distribution Session, when the session is activated, when there is a new MTK
-     *  and, with mbstf.objectProtection.mtkRepeat, at that interval; a new MTK is made, when the MTK in use has run its mtkLifetime, before the message is sent. Nothing is sent
-     *  while the session is not ACTIVE, and the sending stops when it leaves that state (the distribution of the MTK of an inactive session is deferred until it is re-activated).
+    /** The MBSTF multicasts the MIKEY message of an MTK that it made, in the FLUTE session of an Object Distribution Session and, for a Packet Distribution Session whose stream is protected
+     *  with SRTP, to UDP port 2269 at the IP destination address of the RTP traffic, when the session is activated, when there is a new MTK and, with mbstf.objectProtection.mtkRepeat, at
+     *  that interval; a new MTK is made, when the MTK in use has run its mtkLifetime, before the message is sent. Nothing is sent while the session is not ACTIVE, and the sending stops
+     *  when it leaves that state (the distribution of the MTK of an inactive session is deferred until it is re-activated).
      *  Basis: 3GPP TS 33.501 V19.7.0, clause W.4.1.2. */
     void startMtkDelivery();
     void stopMtkDelivery();

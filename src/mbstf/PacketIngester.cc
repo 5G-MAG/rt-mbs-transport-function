@@ -344,6 +344,7 @@ PacketIngester::PacketIngester(PacketIngester &&other, std::unique_lock<std::rec
     ,m_worker()
     ,m_sharedLink(std::move(other.m_sharedLink))
     ,m_firstPacket(std::move(other.m_firstPacket))
+    ,m_protectedPacket(std::move(other.m_protectedPacket))
 {
     //ogs_debug("Move constructor");
     other.stopWorker();
@@ -380,6 +381,7 @@ PacketIngester &PacketIngester::operator=(PacketIngester &&other)
     m_remoteAddr = std::move(other.m_remoteAddr);
     m_sharedLink = std::move(other.m_sharedLink);
     m_firstPacket = std::move(other.m_firstPacket);
+    m_protectedPacket = std::move(other.m_protectedPacket);
     if (m_sharedLink) {
         std::lock_guard<std::recursive_mutex> lock(m_sharedLink->mtx);
         m_sharedLink->ingester = this;
@@ -411,6 +413,16 @@ void PacketIngester::onFirstPacket(std::function<void()> callback)
     m_firstPacket->callback = std::move(callback);
 }
 
+void PacketIngester::onProtectedPacket(std::function<void(const uint8_t *ip_packet, size_t length)> callback)
+{
+    if (!m_protectedPacket) {
+        if (!callback) return;
+        m_protectedPacket = std::make_shared<ProtectedPacketHook>();
+    }
+    std::lock_guard<std::mutex> lock(m_protectedPacket->mtx);
+    m_protectedPacket->callback = std::move(callback);
+}
+
 void PacketIngester::handOn(Packet &packet)
 {
     /* The RTP and RTCP packets of a streaming service are protected with SRTP and SRTCP under the MTK, before any FEC is applied to them (which goes beneath SRTP). A packet that is neither is sent as it is.
@@ -424,6 +436,16 @@ void PacketIngester::handOn(Packet &packet)
             const Packet::DataView whole(packet.payload());
             if (const auto where = encapudp::locate(whole.data(), whole.size())) {
                 if (auto octets = sender->protect(whole.data() + where->payloadOffset, where->payloadLength)) {
+                    /* The controller learns the destination address of the RTP traffic from the packets that are protected, to send the MIKEY message of the MTK to it. */
+                    const std::shared_ptr<ProtectedPacketHook> protected_hook = m_protectedPacket;
+                    if (protected_hook) {
+                        std::function<void(const uint8_t *, size_t)> notify;
+                        {
+                            std::lock_guard<std::mutex> lock(protected_hook->mtx);
+                            notify = protected_hook->callback;
+                        }
+                        if (notify) notify(whole.data(), whole.size());
+                    }
                     if (const auto rewritten = encapudp::withPayload(whole.data(), whole.size(), *where, octets->data(), octets->size())) packet = packet.withPayload(rewritten->data(), rewritten->size());
                 }
             }

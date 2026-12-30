@@ -385,6 +385,10 @@ test('test_mtk_generation',
 test('test_mtk_multicast_and_renewal',
     executable('testMtkMulticastAndRenewal', 'test_b8dcaf3cae8b_6f87dc23df51_mtk_multicast_and_renewal.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
     ,args : [mbstfd_exe], verbose: true, timeout: 300, protocol: 'exitcode')
+# The same for the streaming data of a Packet Distribution Session with SRTP: the MIKEY message goes to UDP port 2269 at the IP destination address of the RTP traffic (TS 33.246 clause 6.3.3.2.2).
+test('test_b8dcaf3cae8b_mtk_multicast_packet_session',
+    executable('testB8dcaf3cae8bMtkMulticastPacketSession', 'test_b8dcaf3cae8b_mtk_multicast_packet_session.cc', install:false, dependencies : [dependency('libcurl', required: true), dependency('openssl', required: true)])
+    ,args : [mbstfd_exe], verbose: true, timeout: 600, protocol: 'exitcode')
 
 # A 503 or a 429 of a server that the MBSTF accesses (the origin it pulls from, the consumer it notifies) is not an answer to a request of the API: no INBOUND_SERVER_ERROR (502) arises, see the test's own file comment.
 test('test_inbound_server_errors',
